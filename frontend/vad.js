@@ -123,6 +123,12 @@
     );
   }
 
+  /** True only when Friday is explicitly addressed at the start of a phrase. */
+  function isAddressedToFriday(heard) {
+    const text = normalizeFridayAddress(heard);
+    return /^\s*(?:(?:hey|hi|okay|ok)[, ]+)?(?:friday|freddy|freddie|fryday|frydie|fridey)\b/i.test(text);
+  }
+
   /** Text after the wake word, or null if the phrase did not open with it. */
   function afterWakeWord(heard) {
     const words = [...heard.matchAll(/[A-Za-z']+/g)];
@@ -265,7 +271,7 @@
     }
   }
 
-  const api = { VoiceDetector, encodeWav, afterWakeWord, normalizeFridayAddress, interpret, rms, isEcho, isStopPhrase, isUnfinished, stripInterruption, isResume, SentenceChunker };
+  const api = { VoiceDetector, encodeWav, afterWakeWord, normalizeFridayAddress, isAddressedToFriday, interpret, rms, isEcho, isStopPhrase, isUnfinished, stripInterruption, isResume, SentenceChunker };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FridayVAD = api;
 })(this);

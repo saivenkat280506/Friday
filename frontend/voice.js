@@ -9,7 +9,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   const core = window.FridayCore;
   const hud = window.FridayHud;
-  const { VoiceDetector, encodeWav, interpret, isEcho, isStopPhrase, isUnfinished, stripInterruption, normalizeFridayAddress } = window.FridayVAD;
+  const { VoiceDetector, encodeWav, interpret, isEcho, isStopPhrase, isUnfinished, stripInterruption, normalizeFridayAddress, isAddressedToFriday } = window.FridayVAD;
   const $ = (id) => document.getElementById(id);
   const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
@@ -43,7 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
       listening: "LISTENING",
       hearing: "HEARING · SPEAK ANY TIME",
       thinking: "PROCESSING",
-      speaking: bargeIn ? "SPEAKING · TALK TO INTERRUPT" : "SPEAKING",
+      speaking: bargeIn ? "SPEAKING · SAY FRIDAY TO INTERRUPT" : "SPEAKING",
     }[next];
     mode = next;
     const idle = next === "listening" || next === "hearing";
@@ -105,7 +105,10 @@ document.addEventListener("DOMContentLoaded", () => {
       expectingAnswer: core.awaitingAnswer(),
     });
     const echo = justSpoke && action.type === "command" && isEcho(transcript, spoken);
-    if (!stopping && (action.type === "ignore" || echo)) {
+    const addressedWithIntent = isAddressedToFriday(heard)
+      && (action.type === "greeting" || Boolean(FridayVAD.afterWakeWord(heard)));
+    const unaddressedPlayback = talkedOver && !addressedWithIntent && !isStopPhrase(heard);
+    if (!stopping && (action.type === "ignore" || echo || unaddressedPlayback)) {
       if (action.type === "ignore" && transcript) hud.log(`IGNORED · ${transcript.slice(0, 40)}`);
       caption("", true);
       if (talkedOver) {
@@ -224,9 +227,11 @@ document.addEventListener("DOMContentLoaded", () => {
           current.partial = null;
           current.guess = null;
           current.partialAt = now;
-          current.talkedOver = core.isBusy();
+          current.talkedOver = core.isSpeaking();
           detector.o.endSilenceMs = END_SILENCE_MS;
-          core.pauseSpeech();
+          // Do not pause TTS on its own acoustic echo. A deliberate command can
+          // still barge in by addressing FRIDAY (or using a stop phrase).
+          if (!current.talkedOver) core.pauseSpeech();
         }
         if (detector.speaking && now - current.partialAt >= PARTIAL_EVERY_MS
             && (!current.partial || current.partial.done) && detector.voicedMs > (current.partial?.voiced || 200)) {
