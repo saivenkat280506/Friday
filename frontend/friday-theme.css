@@ -1,0 +1,121 @@
+/* Friday palette only: keep the cloned JARVIS dashboard layout intact. */
+:root {
+  color-scheme: dark;
+  --background: oklch(11% 0.018 46);
+  --foreground: oklch(93% 0.018 68);
+  --card: oklch(15% 0.022 47);
+  --card-foreground: var(--foreground);
+  --popover: oklch(17% 0.026 47);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(77% 0.18 62);
+  --primary-foreground: oklch(18% 0.035 48);
+  --secondary: oklch(22% 0.035 48);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(20% 0.025 48);
+  --muted-foreground: oklch(68% 0.025 67);
+  --accent: oklch(72% 0.17 47);
+  --accent-foreground: oklch(16% 0.035 46);
+  --border: oklch(39% 0.05 50);
+  --input: oklch(36% 0.045 48);
+  --ring: var(--primary);
+  --instrument-cyan: oklch(80% 0.17 68);
+  --instrument-blue: oklch(70% 0.15 48);
+  --instrument-line: oklch(32% 0.035 48);
+  --success: oklch(76% 0.17 55);
+  --warning: oklch(83% 0.17 76);
+  --titlebar: oklch(18% 0.025 47);
+  --hairline: oklch(63% 0.06 56 / 0.24);
+  --hairline-strong: oklch(72% 0.11 60 / 0.48);
+  --glass: oklch(35% 0.035 48 / 0.20);
+  --glass-hover: oklch(42% 0.055 52 / 0.28);
+  --glow: oklch(77% 0.18 62 / 0.38);
+  --voice-color: var(--primary);
+  --panel-fill: linear-gradient(120deg, oklch(15% 0.022 48), oklch(15% 0.026 40) 55%, oklch(13% 0.022 48));
+  --surface-fill: linear-gradient(115deg, oklch(24% 0.035 48), oklch(20% 0.03 42));
+  --cursor-colour: #f59a32;
+  --control-light: #f59a32;
+}
+
+body, .desktop {
+  background: radial-gradient(ellipse at 48% 0%, oklch(23% 0.055 48 / .42), transparent 62%), var(--background);
+}
+.friday-window {
+  background: radial-gradient(120% 90% at 22% 0%, oklch(20% 0.04 48), var(--background) 62%);
+}
+.instrument-panel, .workspace-panel {
+  border-color: var(--hairline) !important;
+  background: linear-gradient(145deg, oklch(17% 0.028 48 / .98), oklch(13% 0.02 43 / .98)) !important;
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / .035), 0 18px 40px oklch(5% 0.018 42 / .45) !important;
+}
+.instrument-panel::before, .workspace-panel::before { --mark: oklch(78% 0.15 62 / .66) !important; }
+.brand { color: oklch(90% 0.13 70); text-shadow: 0 0 24px var(--glow); }
+.hud-strip, .telemetry, .telemetry-column, .metric + .metric, .workspace-header, .composer-area, .composer-form-row {
+  border-color: var(--hairline) !important;
+}
+.hud-clock span, .activity-feed, .turn-status, .tool-chip, #stage-status { color: var(--instrument-cyan) !important; }
+.hud-gauge { border-color: var(--hairline) !important; background: oklch(26% 0.035 48 / .32) !important; }
+.ring-grid { stroke: oklch(43% 0.04 48 / .78) !important; }
+.ring-cyan { stroke: oklch(82% 0.17 68) !important; }
+.ring-blue { stroke: oklch(72% 0.16 43) !important; }
+.reactor { filter: drop-shadow(0 0 calc(6px + var(--mic-level, 0) * 28px) oklch(78% 0.18 62 / .48)); }
+.reactor::after { background: radial-gradient(circle, oklch(84% 0.18 67 / .26), transparent 70%); }
+.coils path { fill: oklch(77% 0.16 62 / .13) !important; stroke: oklch(80% 0.16 66 / .56) !important; }
+.reactor-listening .coils path { fill: oklch(80% 0.17 66 / .28) !important; stroke: oklch(83% 0.17 68 / .72) !important; }
+.reactor-hearing .coils path { fill: oklch(73% 0.17 49 / .34) !important; stroke: oklch(78% 0.17 55 / .68) !important; }
+.reactor-thinking .coils path { fill: oklch(84% 0.18 76 / .32) !important; stroke: oklch(86% 0.18 74 / .74) !important; }
+.reactor-speaking .coils path { fill: oklch(78% 0.18 52 / .34) !important; stroke: oklch(82% 0.18 57 / .74) !important; }
+.reactor-offline .coils path { stroke: oklch(52% 0.025 48 / .54) !important; }
+@keyframes coil-chase {
+  0% { fill: oklch(88% 0.17 70 / .86); }
+  45%, 100% { fill: oklch(80% 0.16 58 / .12); }
+}
+
+.squircle-btn:not(.muted):not(.off), .squircle-btn.active {
+  border-color: oklch(78% 0.17 62 / .58) !important;
+  background: oklch(77% 0.17 62 / .14) !important;
+  color: var(--primary) !important;
+  box-shadow: 0 0 16px oklch(77% 0.17 62 / .18) !important;
+}
+.squircle-btn:not(.muted):not(.off):hover, .squircle-btn.active:hover {
+  background: oklch(77% 0.17 62 / .23) !important;
+  box-shadow: 0 0 20px oklch(77% 0.17 62 / .26) !important;
+}
+.wake-btn.on, .wake-btn.on:hover {
+  color: var(--primary) !important; border-color: var(--primary) !important;
+  background: oklch(77% 0.17 62 / .12) !important; box-shadow: 0 0 14px oklch(78% 0.18 62 / .32) !important;
+}
+.user-message { border-color: oklch(75% 0.13 58 / .28) !important; background: linear-gradient(135deg, oklch(72% 0.15 60 / .18), oklch(50% 0.09 42 / .12)) !important; }
+.agent-avatar { background: oklch(77% 0.17 62 / .14) !important; }
+.composer-form-row .command-field { background: oklch(9% 0.018 44 / .78) !important; }
+.composer-form-row .command-field:focus-within { border-color: oklch(80% 0.16 65 / .65) !important; box-shadow: 0 0 0 3px oklch(77% 0.17 62 / .14) !important; }
+.send-btn-action, #control-preview {
+  background: linear-gradient(135deg, oklch(83% 0.17 73), oklch(70% 0.18 48)) !important;
+  box-shadow: 0 6px 18px oklch(75% 0.16 58 / .25) !important;
+}
+.protocol-bar button, .source-chip, .tool-chip { background-color: oklch(76% 0.16 62 / .08) !important; }
+
+/* Live mic captions use the same warm FRIDAY palette as the rest of the console. */
+.shimmer-text {
+  background-image: linear-gradient(90deg,
+    oklch(72% 0.16 48 / .65) 0%,
+    oklch(84% 0.19 68) 25%,
+    oklch(96% 0.035 75) 50%,
+    oklch(84% 0.19 68) 75%,
+    oklch(72% 0.16 48 / .65) 100%) !important;
+  background-size: 200% auto !important;
+}
+
+.boot { background: radial-gradient(60% 55% at 50% 42%, oklch(20% 0.045 48), oklch(8% 0.018 45) 75%) !important; }
+.boot-core { border-color: var(--primary) !important; box-shadow: 0 0 36px var(--glow), inset 0 0 34px var(--glow) !important; }
+.boot-title { color: var(--primary) !important; text-shadow: 0 0 18px var(--primary); }
+.stage { background: radial-gradient(58% 52% at 50% 40%, oklch(22% 0.055 48), oklch(8% 0.018 44) 76%) !important; }
+.stage button { background: oklch(76% 0.16 62 / .07) !important; }
+.stage footer { background: oklch(8% 0.018 44 / .68) !important; }
+#orb { filter: drop-shadow(0 0 24px oklch(75% 0.18 58 / .22)); }
+
+body { --voice-color: var(--primary) !important; }
+body[data-voice="listening"] { --voice-color: oklch(82% 0.17 69) !important; }
+body[data-voice="hearing"] { --voice-color: oklch(74% 0.17 49) !important; }
+body[data-voice="thinking"] { --voice-color: oklch(84% 0.18 78) !important; }
+body[data-voice="speaking"] { --voice-color: oklch(77% 0.18 52) !important; }
+body[data-control="done"] { --control-light: #f59a32 !important; }
