@@ -16,7 +16,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const IDLE_TO_HEARING_MS = 10000;
   const ECHO_COOLDOWN_MS = 350;
   const PARTIAL_EVERY_MS = 700;
-  const END_SILENCE_MS = 950;
+  const END_SILENCE_MS = 800;
   // While FRIDAY talks, demand louder and longer sound before treating it as you.
   const QUIET = { minStart: 0.012, startRatio: 3, startFrames: 6 };
   const TALKING_OVER = { minStart: 0.035, startRatio: 4, startFrames: 9 };

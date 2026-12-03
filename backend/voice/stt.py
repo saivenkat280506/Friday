@@ -444,7 +444,7 @@ class SpeechToTextEngine:
             hint = {"initial_prompt": self.initial_prompt} if getattr(self, "initial_prompt", None) else {}
             # Greedy decoding was fast but often clipped multiword names and
             # titles. Keep live captions quick and search wider for final text.
-            beam_size = 2 if self.model_name == settings.stt_model_name else 5
+            beam_size = 2 if self.model_name == settings.stt_model_name else 3
             segments, info = self.model.transcribe(
                 audio,
                 **hint,
