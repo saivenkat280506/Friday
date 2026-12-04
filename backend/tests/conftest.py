@@ -55,6 +55,14 @@ def fresh_computer_mode() -> None:
 
 
 @pytest.fixture(autouse=True)
+def private_data_dir(tmp_path_factory, monkeypatch) -> Path:
+    """Memory, contacts and other data files go to a fresh folder, never backend/data."""
+    folder = tmp_path_factory.mktemp("friday_data")
+    monkeypatch.setattr(settings, "data_dir", folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def guard_against_production_database() -> None:
     """Fail immediately if any test or singleton attempts to touch production database."""
     prod_resolved = CANONICAL_PROD_DB_PATH.resolve()

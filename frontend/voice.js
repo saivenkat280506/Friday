@@ -97,14 +97,19 @@ document.addEventListener("DOMContentLoaded", () => {
     const heard = normalizeFridayAddress(justSpoke ? stripInterruption(transcript) : transcript);
     // "Stop" must work even when a name is otherwise required.
     const stopping = justSpoke && isStopPhrase(heard) && !spoken.toLowerCase().includes(heard.toLowerCase());
+    const quickApproval = core.needsApproval() && !talkedOver && FridayVAD.quickApprovalAllowed(heard, {
+      kind: core.approvalKind(), askedAt: core.approvalAskedAt(), endedAt: core.approvalEndedAt(),
+      speaking: core.isSpeaking(), now: Date.now(), spoken,
+    });
     const action = interpret(heard, {
       // While music plays, lyrics would otherwise be taken as commands.
-      requireName: requireName || hud.musicPlaying(),
+      requireName: (requireName || hud.musicPlaying()) && !quickApproval,
       expectingCommand: Date.now() < current.expectUntil,
       needsApproval: core.needsApproval(),
       expectingAnswer: core.awaitingAnswer(),
+      quickApproval,
     });
-    const echo = justSpoke && action.type === "command" && isEcho(transcript, spoken);
+    const echo = justSpoke && action.type === "command" && !quickApproval && isEcho(transcript, spoken);
     const unaddressedPlayback = talkedOver && !FridayVAD.addressedOverPlayback(heard, action.type)
       && !isStopPhrase(heard);
     if (!stopping && (action.type === "ignore" || echo || unaddressedPlayback)) {

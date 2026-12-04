@@ -23,6 +23,7 @@ os.environ.setdefault("DATABASE_PATH", tempfile.mkdtemp() + "/eval.db")
 from agent import brain, router  # noqa: E402
 from agent.ollama_client import OllamaClient  # noqa: E402
 from storage.conversation import ConversationStorage  # noqa: E402
+from storage.memory import MemoryStore  # noqa: E402
 from tests.understanding_cases import COMPUTER, CORE, FRESH, UNSEEN  # noqa: E402
 
 APPS = ["Calculator", "Notes", "Spotify", "Google Chrome", "Visual Studio Code", "Safari", "WhatsApp"]
@@ -34,7 +35,9 @@ class NoTasks:
 
 
 def recording_brain(client, store, chosen):
-    instance = brain.Brain(client, lambda: None, lambda **k: None, store, NoTasks(), None, [], ["workshop"], "")
+    # Facts said in passing are kept in a throwaway store, never the user's memory.
+    instance = brain.Brain(client, lambda: None, lambda **k: None, store, NoTasks(), None, [], ["workshop"], "",
+                           memory=MemoryStore(Path(tempfile.mkdtemp(), "memory.json")))
 
     def recorder(kind):
         async def handler(request, conv, said="", *args, calls=None, **kwargs):

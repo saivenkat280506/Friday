@@ -59,7 +59,9 @@ test("transcripts are interpreted safely", () => {
   assert.equal(interpret("Mm-hmm.").type, "ignore");
   assert.equal(interpret("open notes").type, "command");
   assert.equal(interpret("open notes", { requireName: true }).type, "ignore");
-  assert.equal(interpret("Jarmvis, open notes", { requireName: true }).text, "open notes");
+  assert.equal(interpret("Friday, open notes", { requireName: true }).text, "open notes");
+  // Only Friday is a wake name.
+  assert.equal(interpret("Jarvis, open notes", { requireName: true }).type, "ignore");
   assert.equal(interpret("Friday").type, "name");
   assert.equal(interpret("Friday, stop listening.").type, "sleep");
   assert.equal(interpret("yes, do it", { needsApproval: true }).type, "confirm-needs-name");
@@ -132,4 +134,59 @@ test("interrupting words are separated from the request", () => {
   assert.equal(isResume("Okay, continue."), true);
   assert.equal(isResume("go on"), true);
   assert.equal(isResume("resume the music"), false);
+});
+
+const { quickApprovalAllowed } = createRequire(import.meta.url)("../frontend/vad.js");
+
+test("a bare yes sends a drafted WhatsApp message only just after Friday asked", () => {
+  const asked = "I have written to Sathish: “Hello there, I am FRIDAY.” Shall I deliver this message?";
+  const base = { kind: "whatsapp_send", askedAt: 1000, endedAt: 5000, speaking: false, spoken: asked };
+  for (const said of ["yes", "Yes.", "send it", "Send the message", "yes, send it", "okay send it now", "go ahead", "please send it"]) {
+    assert.equal(quickApprovalAllowed(said, { ...base, now: 9000 }), true, said);
+    const quick = quickApprovalAllowed(said, { ...base, now: 9000 });
+    assert.equal(interpret(said, { needsApproval: true, quickApproval: quick }).type, "command", said);
+  }
+  // Too late, while she speaks, before she finished asking, or for another kind of action.
+  assert.equal(quickApprovalAllowed("yes", { ...base, now: 15001 }), false);
+  assert.equal(quickApprovalAllowed("yes", { ...base, now: 9000, speaking: true }), false);
+  assert.equal(quickApprovalAllowed("yes", { ...base, endedAt: 500, now: 3000 }), false);
+  assert.equal(quickApprovalAllowed("yes", { ...base, kind: "", now: 9000 }), false);
+  assert.equal(quickApprovalAllowed("yes", { ...base, kind: "memory_wipe", now: 9000 }), false);
+  // Her own words picked up by the microphone never approve.
+  assert.equal(quickApprovalAllowed("deliver this message", { ...base, now: 9000 }), false);
+  assert.equal(quickApprovalAllowed("yes", { ...base, spoken: "Yes, I can come tomorrow. Shall I deliver this message?", now: 9000 }), false);
+  // Anything that is not plain approval is not approval.
+  assert.equal(quickApprovalAllowed("send it to Rahul instead", { ...base, now: 9000 }), false);
+  // It sounds like agreement, so it needs the name; the backend then withdraws the send.
+  assert.equal(interpret("send it to Rahul instead", { needsApproval: true }).type, "confirm-needs-name");
+  // Outside the window, the name is still required, "send it" included.
+  for (const said of ["yes", "send it", "send the message", "yes send it"]) {
+    assert.equal(interpret(said, { needsApproval: true, quickApproval: false }).type, "confirm-needs-name", said);
+  }
+  assert.equal(interpret("Friday, send it", { needsApproval: true }).type, "command");
+  assert.equal(interpret("no", { needsApproval: true, quickApproval: true }).type, "command");
+  assert.equal(isStopPhrase("cancel"), true);
+});
+
+const { isSendApproval } = createRequire(import.meta.url)("../frontend/vad.js");
+
+test("only a plain approval, with only the name removed, can send", () => {
+  const ok = { kind: "whatsapp_send", askedAt: 1000, endedAt: 5000, speaking: false, spoken: "Shall I deliver this message?", now: 9000 };
+  for (const said of ["um, send it", "no, send it", "wait, send it", "never mind, send it", "actually, send it",
+    "can you send it", "forget that, send it", "I want you to send it", "No. Yes.", "no, yes", "good, sure", "Okay. No."]) {
+    assert.equal(isSendApproval(said), false, said);
+    assert.equal(quickApprovalAllowed(said, ok), false, said);
+    assert.notEqual(interpret(said, { needsApproval: true, quickApproval: true }).type === "command"
+      && isSendApproval(said), true, said);
+  }
+  for (const said of ["yes", "Send it", "Friday, send it", "yes, send it", "send the message", "go ahead"]) {
+    assert.equal(isSendApproval(said), true, said);
+  }
+  // Declining needs no name; agreeing in a sentence does.
+  for (const said of ["no, send it", "wait, send it", "never mind, send it", "no, yes"]) {
+    assert.equal(interpret(said, { needsApproval: true }).type, "command", said);
+  }
+  for (const said of ["um, send it", "actually, send it", "can you send it", "I want you to send it"]) {
+    assert.equal(interpret(said, { needsApproval: true }).type, "confirm-needs-name", said);
+  }
 });

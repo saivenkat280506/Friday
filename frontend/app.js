@@ -47,6 +47,9 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentState = "standby";
   let isProcessing = false;
   let approvalPending = false;
+  let approvalKind = "";      // "whatsapp_send" may be answered with a bare yes, briefly
+  let approvalAskedAt = 0;
+  let approvalEndedAt = 0;    // when the approval question itself finished playing, never later speech
   let speakerEnabled = true;
   let latestMeasuredLatency = null;
   let lastDiagnostics = null;
@@ -659,6 +662,7 @@ document.addEventListener("DOMContentLoaded", () => {
     sendBtn.disabled = true;
     isProcessing = true;
     approvalPending = false;
+    approvalKind = "";
     setState("thinking");
     emit("friday:turn", { query });
 
@@ -731,6 +735,9 @@ document.addEventListener("DOMContentLoaded", () => {
         reply.sources = reply.sources.concat(event.items);
       } else if (event.type === "approval") {
         approvalPending = true;
+        approvalKind = event.kind || "";
+        approvalAskedAt = Date.now();
+        approvalEndedAt = 0;
         waiting.length = 0;      // nothing queued may answer a question it has not heard
       } else if (event.type === "corrected") {
         window.FridayHud?.log(event.text.toUpperCase());
@@ -771,6 +778,13 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       if (!controller.signal.aborted) {
         chunker.flush();
+        if (approvalPending && approvalKind) {
+          // The question is now fully queued: the window opens when it has finished playing.
+          const askedAt = approvalAskedAt;
+          player.drained().then(() => {
+            if (approvalPending && approvalAskedAt === askedAt && !approvalEndedAt) approvalEndedAt = Date.now();
+          });
+        }
         reply.streaming = false;
         reply.finishedAt = Date.now();
         reply.status = "";
@@ -808,6 +822,9 @@ document.addEventListener("DOMContentLoaded", () => {
     outputLevel: () => player.level(),
     state: () => currentState,
     needsApproval: () => approvalPending,
+    approvalKind: () => approvalKind,
+    approvalAskedAt: () => approvalAskedAt,
+    approvalEndedAt: () => approvalEndedAt,
     // True shortly after FRIDAY asked something, when a one-word reply makes sense.
     awaitingAnswer() {
       const last = chatHistory[chatHistory.length - 1];

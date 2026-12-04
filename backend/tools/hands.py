@@ -4,7 +4,8 @@ The Swift helper in hands/ does the physical work and tools/overlay.py shows it 
 screen. This module decides what is allowed:
 - terminals, code editors, password managers, system settings, permission
   prompts and AI assistants are never touched;
-- sending in messaging apps is always left to the user;
+- sending in messaging apps is left to the user (the one exception is
+  tools/messaging.send_prepared, used only after a spoken approval of that exact draft);
 - anything that sends, deletes, buys, installs or grants waits for a spoken
   confirmation;
 - nothing is typed into password fields, and typing never presses Return.

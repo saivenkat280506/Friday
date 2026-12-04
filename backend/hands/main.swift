@@ -375,6 +375,29 @@ case "focused":
     guard let pid = number("pid") else { fail("No app was given.") }
     emit(["success": true, "focused": focused(pid: pid_t(pid))])
 
+case "field_matches":
+    // Whether the focused box holds exactly the expected words. Only yes or no is
+    // returned, never what was typed, so the user's text does not leave this check.
+    requireTrust()
+    guard let pid = number("pid"), let expected = input["text"] as? String else { fail("No app was given.") }
+    let owner = AXUIElementCreateApplication(pid_t(pid))
+    guard let value = attribute(owner, kAXFocusedUIElementAttribute) else {
+        emit(["success": true, "role": "", "matches": false, "empty": false, "secure": false, "search": false]); break
+    }
+    let element = value as! AXUIElement
+    let role = text(element, kAXRoleAttribute)
+    let secure = isSecure(element)
+    let squash = { (s: String) in s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
+    let held = secure ? "" : squash(text(element, kAXValueAttribute))
+    var result: [String: Any] = ["success": true, "role": role, "secure": secure,
+                                 "search": text(element, kAXSubroleAttribute) == "AXSearchField",
+                                 "matches": !secure && held == squash(expected), "empty": !secure && held.isEmpty]
+    if let box = frame(element) {
+        result["x"] = Double(box.midX); result["y"] = Double(box.midY)
+        result["w"] = Double(box.width); result["h"] = Double(box.height)
+    }
+    emit(result)
+
 case "click":
     requireTrust()
     guard let x = number("x"), let y = number("y"), let pid = number("pid") else { fail("No target was given.") }
