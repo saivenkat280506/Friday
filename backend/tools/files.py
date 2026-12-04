@@ -262,7 +262,12 @@ def open_file(query: str, folder: str = "") -> Dict[str, Any]:
     if found["by_contents"]:
         return {"success": False, "error": f"No file is named {query}, though {found['count']} mention it. "
                                            "Say open the first one if that is what you meant."}
-    outcome = open_path(_last_results[0])
-    if outcome["success"] and found["count"] > 1:
-        outcome["message"] += f" It is the newest of {found['count']} matches."
-    return outcome
+    exact = [p for p in _last_results if p.stem.lower() == query.strip().lower()]
+    if found["count"] == 1 or len(exact) == 1:
+        return open_path(exact[0] if len(exact) == 1 else _last_results[0])
+    # Several candidates: opening the wrong one is worse than asking.
+    listed = " ".join(f"{lead} {item['name']}, in {item['folder']}." for lead, item in
+                      zip(("First:", "Second:", "Third:", "Fourth:"), found["files"][:4]))
+    return {"success": True, "choose": True, "count": found["count"], "files": found["files"],
+            "message": f"I found {found['count']} files matching {query}. {listed} Which one should I open? "
+                       "Say open the first one, or the second."}

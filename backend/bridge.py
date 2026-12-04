@@ -125,7 +125,7 @@ async def _prepare_ollama() -> None:
             json={"model": settings.llm_model,
                   "messages": [
                       {"role": "system", "content": build_system_prompt(
-                          [f["fact"] for f in default_memory_store.all()])},
+                          default_memory_store.core())},
                       {"role": "user", "content": "Reply with ready."}],
                   "tools": register_friday_tools(create_default_registry()).get_schemas(),
                   "think": False, "stream": False, "keep_alive": "30m",
@@ -219,6 +219,35 @@ async def _exit_when_orphaned(parent_pid: int, interval: float = 2.0) -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
+async def _warm_voice() -> None:
+    """Load text-to-speech, speak one throwaway word into nothing, then load the recogniser."""
+    global _tts_engine, _stt_engine
+    try:
+        started = time.perf_counter()
+        async with _tts_load_lock:
+            if _tts_engine is None:
+                from voice.tts import TextToSpeechEngine
+                _tts_engine = TextToSpeechEngine()
+            engine = _tts_engine
+            await asyncio.to_thread(lambda: engine.model)
+        stop = threading.Event()
+        await asyncio.to_thread(lambda: sum(1 for _ in engine.stream_pcm("Ready.", stop)))
+        logger.info("Voice warmed in %.1f s", time.perf_counter() - started)
+    except Exception:
+        logger.warning("Could not warm the voice", exc_info=True)
+    try:
+        started = time.perf_counter()
+        async with _stt_load_lock:
+            if _stt_engine is None:
+                from voice.stt import SpeechToTextEngine
+                _stt_engine = SpeechToTextEngine(model_name=settings.stt_final_model)
+            stt = _stt_engine
+            await asyncio.to_thread(lambda: stt.model)
+        logger.info("Speech recognition warmed in %.1f s", time.perf_counter() - started)
+    except Exception:
+        logger.warning("Could not warm speech recognition", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """FastAPI lifespan context manager for startup and graceful shutdown."""
@@ -230,6 +259,9 @@ async def lifespan(app: FastAPI):
     watchdog = asyncio.create_task(_exit_when_orphaned(int(parent))) if parent.isdigit() else None
     # Under the desktop app, build the screen helper now so the first click is quick.
     helper_build = asyncio.create_task(asyncio.to_thread(hands.warm_up)) if parent.isdigit() else None
+    # Load the voices ahead of the first reply (the first sentence took about 9 s cold).
+    voice_warm = asyncio.create_task(_warm_voice()) if parent.isdigit() or os.environ.get("FRIDAY_WARM_VOICE") == "1" \
+        else None
     try:
         yield
     finally:
@@ -237,6 +269,8 @@ async def lifespan(app: FastAPI):
             watchdog.cancel()
         await scheduler.stop()
         screen_overlay.overlay.close()
+        if voice_warm and not voice_warm.done():
+            voice_warm.cancel()
         if not model_task.done():
             model_task.cancel()
             await asyncio.gather(model_task, return_exceptions=True)
@@ -381,15 +415,14 @@ class SpeakRequest(BaseModel):
 
 def _speech_vocabulary() -> str:
     """Names the recogniser should expect: remembered facts and data/vocabulary.txt."""
-    words: List[str] = []
-    for fact in default_memory_store.all():
-        words += [w for w in re.findall(r"\b[A-Z][A-Za-z]{2,}\b", fact["fact"]) if w not in ("The", "User")]
+    # Contacts first: a name cut off here is a message that cannot be addressed.
+    words: List[str] = [name if not name.islower() else name.title() for name in saved_contacts()]
     try:
         words += (settings.data_dir / "vocabulary.txt").read_text(encoding="utf-8").split("\n")
     except OSError:
         pass
-    words += [name.title() for name in saved_contacts()]
-    unique = list(dict.fromkeys(w.strip() for w in words if w.strip()))[:25]
+    words += default_memory_store.known_names()
+    unique = list(dict.fromkeys(w.strip() for w in words if w.strip()))[:40]
     terms = list(dict.fromkeys(_COMMON_TERMS + unique))
     # Command words come last, where they weigh most; names now on screen join them.
     on_screen = "".join(f"{name}, " for name in live.screen_names()[:20])
@@ -712,7 +745,7 @@ async def process_chat(request: ChatRequest):
 
         try:
             registry = register_friday_tools(create_default_registry())
-            facts = [f["fact"] for f in default_memory_store.all()]
+            facts = default_memory_store.core()
             runtime = create_agent_runtime(
                 client=client, registry=registry, max_rounds=8,
                 system_prompt=build_system_prompt(facts),
@@ -773,7 +806,7 @@ async def _prime_agent_prompt() -> None:
     try:
         await client.chat(
             messages=[{"role": "system", "content": build_system_prompt(
-                [f["fact"] for f in default_memory_store.all()])},
+                default_memory_store.core())},
                       {"role": "user", "content": "Ready?"}],
             tools=register_friday_tools(create_default_registry()).get_schemas(),
             options={"num_predict": 1},
@@ -808,7 +841,7 @@ async def stream_chat(request: StreamRequest):
         client = OllamaClient(base_url=settings.ollama_base_url, default_model=settings.llm_model,
                               default_num_ctx=settings.deck_num_ctx, timeout=90.0)
         try:
-            facts = [f["fact"] for f in default_memory_store.all()]
+            facts = default_memory_store.core()
             brain = Brain(
                 client=client,
                 registry_factory=lambda: register_friday_tools(create_default_registry()),
