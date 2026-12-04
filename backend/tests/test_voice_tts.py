@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from voice.tts import TextToSpeechEngine, TTSResult, sanitize_text_for_speech
+from voice.tts import TextToSpeechEngine, TTSResult, prepare_pronunciation, sanitize_text_for_speech
 
 
 def test_sanitize_text_for_speech():
@@ -112,3 +112,24 @@ def test_tts_stop_playback():
     mock_proc.terminate.assert_called_once()
     mock_proc.wait.assert_called_once_with(timeout=0.5)
     assert tts._current_process is None
+
+
+@pytest.mark.parametrize("written,spoken", [
+    ("It's Friday, December 4th, 2026.", "It's Friday, December fourth, twenty twenty-six."),
+    ("Call mom on Friday.", "Call mom on Friday."),
+    ("I am FRIDAY.", "I am Friday."),
+    ("F.R.I.D.A.Y. is online, I am F.R.I.D.A.Y.", "Friday is online, I am Friday."),
+    ("Battery is at 85%.", "Battery is at eighty-five percent."),
+    ("It is 22°C outside.", "It is twenty-two degrees Celsius outside."),
+    ("That costs $1,250.75 or ₹500.", "That costs one thousand two hundred fifty dollars and seventy-five cents or five hundred rupees."),
+    ("Storage has 3.2 GB free.", "Storage has three point two gigabytes free."),
+    ("You came 1st, not 22nd or 100th.", "You came first, not twenty-second or one hundredth."),
+    ("The meeting is at 10:30.", "The meeting is at ten thirty."),
+    ("There are 25,000 files and 1,000,000 lines.", "There are twenty-five thousand files and one million lines."),
+    ("It was -5 today, expect 5-10 more.", "It was minus five today, expect five to ten more."),
+    ("The year is 2026.", "The year is twenty twenty-six."),
+    ("Version 3.14.0 plays MP3.", "Version three point fourteen point zero plays MP3."),
+    ("Code 007.", "Code zero zero seven."),
+])
+def test_numbers_are_spoken_as_words(written, spoken):
+    assert prepare_pronunciation(written) == spoken

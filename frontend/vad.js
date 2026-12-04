@@ -271,7 +271,18 @@
     }
   }
 
-  const api = { VoiceDetector, encodeWav, afterWakeWord, normalizeFridayAddress, isAddressedToFriday, interpret, rms, isEcho, isStopPhrase, isUnfinished, stripInterruption, isResume, SentenceChunker };
+  /**
+   * Whether a phrase heard over FRIDAY's own playback is meant for her. Echo of
+   * her reply is ignored; a bare "Friday", "Hey Friday", or the name within the
+   * first few words ("Hold on Friday, ...") still interrupts.
+   */
+  function addressedOverPlayback(heard, actionType) {
+    if (actionType === "name") return true;
+    if (actionType === "greeting" && isAddressedToFriday(heard)) return true;
+    return afterWakeWord(normalizeFridayAddress(heard)) !== null;
+  }
+
+  const api = { VoiceDetector, encodeWav, afterWakeWord, normalizeFridayAddress, isAddressedToFriday, addressedOverPlayback, interpret, rms, isEcho, isStopPhrase, isUnfinished, stripInterruption, isResume, SentenceChunker };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FridayVAD = api;
 })(this);

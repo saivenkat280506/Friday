@@ -186,7 +186,8 @@ _BRIDGE = re.compile(
     r"^(?:(?:and|so|now|then|just|first|also|next)[\s,]+)+(?=(?:tell|can|could|open|close|quit|launch|search|show|"
     r"give|play|find|create|click|double|right|type|scroll|press)\b)|^(?:and |so )?(?:now|so)\s+(?=(?:what|who|how|when|where)\b)",
     re.I)
-_NAME = r"j\.?a\.?r\.?v\.?i\.?s"
+# The assistant is FRIDAY; Whisper sometimes hears the name as one of these.
+_NAME = r"(?:friday|fryday|fridey|frydie)"
 # Addressing Friday by name changes nothing about the request.
 _VOCATIVE_START = re.compile(
     rf"^(?:(?:hey|hi|okay|ok|hello)[\s,]+)?{_NAME}\b(?:\s*[,.!:]+\s*|\s+(?=(?:can|could|would|will|please|what|who|how|"
@@ -195,7 +196,11 @@ _VOCATIVE_START = re.compile(
 _DICTATION = re.compile(r"\b(?:type|write|saying|says|message|send|called|named|search)\b", re.I)
 _VOCATIVE_END = re.compile(
     rf"(?:\s*,\s*{_NAME}|(?<!\bis)(?<!\babout)(?<!\bfor)(?<!\bnamed)(?<!\bcalled)(?<!\bof)(?<!\bthe)(?<!\bopen)"
-    rf"(?<!\bquit)(?<!\bclose)(?<=\w)\s+{_NAME})(?=[?.!]*$)", re.I)
+    rf"(?<!\bquit)(?<!\bclose)"
+    # ...and Friday the weekday: "on Friday", "this Friday", "by Friday".
+    rf"(?<!\bon)(?<!\bthis)(?<!\bnext)(?<!\blast)(?<!\bby)(?<!\buntil)(?<!\btill)(?<!\bevery)"
+    rf"(?<!\bbefore)(?<!\bafter)(?<!\bsince)(?<!\bfrom)(?<!\bto)(?<!\bcoming)(?<!\bthat)"
+    rf"(?<=\w)\s+{_NAME})(?=[?.!]*$)", re.I)
 # "I want like how..." and "I need to know about..." are simply questions.
 _HESITATION = re.compile(r"\b(want|need|mean|tell me|know) like (?=how|what|to|about|a|the)", re.I)
 _WANTING = re.compile(
