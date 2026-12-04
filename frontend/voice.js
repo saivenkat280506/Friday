@@ -105,14 +105,15 @@ document.addEventListener("DOMContentLoaded", () => {
       expectingAnswer: core.awaitingAnswer(),
     });
     const echo = justSpoke && action.type === "command" && isEcho(transcript, spoken);
-    const addressedWithIntent = isAddressedToFriday(heard)
-      && (action.type === "greeting" || Boolean(FridayVAD.afterWakeWord(heard)));
-    const unaddressedPlayback = talkedOver && !addressedWithIntent && !isStopPhrase(heard);
+    const unaddressedPlayback = talkedOver && !FridayVAD.addressedOverPlayback(heard, action.type)
+      && !isStopPhrase(heard);
     if (!stopping && (action.type === "ignore" || echo || unaddressedPlayback)) {
       if (action.type === "ignore" && transcript) hud.log(`IGNORED · ${transcript.slice(0, 40)}`);
       caption("", true);
       if (talkedOver) {
-        current.falseAlarms++;
+        // Echo already dropped by the address gate must not count toward closing
+        // the microphone, or "Friday, stop" goes unheard for the rest of the reply.
+        if (!unaddressedPlayback) current.falseAlarms++;
         // Do not talk over the user if they are already saying something else.
         if (!moreComing()) core.resumeSpeech();
       }

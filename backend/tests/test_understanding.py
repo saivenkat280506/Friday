@@ -79,3 +79,18 @@ def test_clear_requests(tmp_path, monkeypatch, said, expected, previous):
 ])
 def test_stage_setting_and_his_name_are_dropped(spoken, cleaned):
     assert router.clean_request(spoken) == cleaned
+
+
+@pytest.mark.parametrize("said,kept", [
+    ("Remind me to call mom on Friday", "Remind me to call mom on Friday"),
+    ("What is happening this Friday", "What is happening this Friday"),
+    ("Is the office open next Friday?", "Is the office open next Friday?"),
+    ("Book a table by Friday", "Book a table by Friday"),
+    ("Hey Friday, what is the weather", "what is the weather"),
+    ("Check my battery Friday", "Check my battery"),
+    ("Call Freddie", "Call Freddie"),
+])
+def test_friday_the_name_is_dropped_but_friday_the_weekday_is_kept(said, kept):
+    # Regression: the name pattern still matched the old assistant name, so
+    # "Friday" was never stripped and requests were misrouted.
+    assert router.clean_request(said) == kept

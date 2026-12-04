@@ -54,10 +54,23 @@ def _number_words(number: int) -> str:
     if number < 1000:
         remainder = number % 100
         return _SMALL_NUMBERS[number // 100] + " hundred" + (f" {_number_words(remainder)}" if remainder else "")
-    if number < 10000:
-        remainder = number % 1000
-        return _number_words(number // 1000) + " thousand" + (f" {_number_words(remainder)}" if remainder else "")
-    return str(number)
+    for size, name in ((10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, "thousand")):
+        if number >= size:
+            if number >= size * 1000:
+                break
+            remainder = number % size
+            return f"{_number_words(number // size)} {name}" + (f" {_number_words(remainder)}" if remainder else "")
+    return " ".join(_SMALL_NUMBERS[int(digit)] for digit in str(number))
+
+
+def _ordinal_words(number: int) -> str:
+    if number in _ORDINALS:
+        return _ORDINALS[number]
+    words = _number_words(number)
+    head, last = re.match(r"(.*[ -])?([a-z]+)$", words).groups()
+    small = {_number_words(n): _ORDINALS[n] for n in range(1, 20)}
+    last = small.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
+    return (head or "") + last
 
 
 def _year_words(year: int) -> str:
@@ -70,12 +83,95 @@ def _year_words(year: int) -> str:
         return f"twenty {_number_words(tail)}"
     if 1900 <= year <= 1999:
         tail = year % 100
+        if 0 < tail < 10:
+            return f"nineteen oh {_SMALL_NUMBERS[tail]}"
         return "nineteen hundred" if tail == 0 else f"nineteen {_number_words(tail)}"
     return _number_words(year)
 
 
+_CURRENCIES = {"$": ("dollar", "cent"), "₹": ("rupee", "paisa"), "€": ("euro", "cent"), "£": ("pound", "penny")}
+_PLURALS = {"paisa": "paise", "penny": "pence"}
+_UNITS = {
+    "°C": "degrees Celsius", "°F": "degrees Fahrenheit", "°": "degrees", "%": "percent",
+    "KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes",
+    "GHz": "gigahertz", "MHz": "megahertz", "km/h": "kilometres per hour", "mph": "miles per hour",
+    "km": "kilometres", "cm": "centimetres", "mm": "millimetres", "kg": "kilograms", "ms": "milliseconds",
+}
+_INTEGER = r"(?:\d{1,3}(?:,\d{2,3})+|\d+)(?!\d)"
+
+
+def _decimal_words(value: str) -> str:
+    """Words for "1,250.75" or "007"; long or zero-led runs are read digit by digit."""
+    whole, *fractions = value.split(".")
+    digits = whole.replace(",", "")
+    if len(digits) > 15 or (len(digits) > 1 and digits[0] == "0") or (len(digits) >= 10 and "," not in whole):
+        words = " ".join(_SMALL_NUMBERS[int(d)] for d in digits)
+    else:
+        words = _number_words(int(digits))
+    if len(fractions) == 1:
+        words += " point " + " ".join(_SMALL_NUMBERS[int(d)] for d in fractions[0])
+    else:  # version numbers and addresses
+        words += "".join(" point " + _number_words(int(part)) for part in fractions)
+    return words
+
+
+def _expand_numbers(text: str) -> str:
+    """Spell out amounts, measurements and plain numbers."""
+    def money(match: re.Match[str]) -> str:
+        unit, minor = _CURRENCIES[match[1]]
+        amount, scale = match[2], match[3]
+        if scale:
+            return f"{_decimal_words(amount)} {scale} {unit}s"
+        whole, _, cents = amount.partition(".")
+        if len(cents) not in (0, 2):
+            return f"{_decimal_words(amount)} {unit}s"
+        def count(number: str, name: str) -> str:
+            plural = _PLURALS.get(name, name + "s")
+            return f"{_decimal_words(number)} {name if number == '1' else plural}"
+        result = count(whole, unit)
+        if cents and int(cents):
+            result += " and " + count(str(int(cents)), minor)
+        return result
+
+    text = re.sub(rf"([$₹€£])\s?({_INTEGER}(?:\.\d+)?)(?:\s(thousand|lakh|crore|million|billion|trillion)\b)?",
+                  money, text)
+
+    # Clock times without AM or PM.
+    text = re.sub(r"(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])",
+                  lambda m: _number_words(int(m[1])) + " " + (
+                      "o'clock" if m[2] == "00" else
+                      f"oh {_SMALL_NUMBERS[int(m[2])]}" if m[2][0] == "0" else _number_words(int(m[2]))), text)
+
+    # A dash between two short numbers is a range; a leading one is a minus sign.
+    text = re.sub(r"(?<![\d-])(\d{1,3})\s?[–-]\s?(?=\d{1,3}(?![\d-]))", r"\1 to ", text)
+    text = re.sub(r"(?<![\w.])[-−](?=\d)", "minus ", text)
+
+    text = re.sub(r"(?<![A-Za-z\d])(\d+)(?:st|nd|rd|th)\b", lambda m: _ordinal_words(int(m[1])), text)
+
+    units = "|".join(re.escape(u) for u in sorted(_UNITS, key=len, reverse=True))
+
+    def measure(match: re.Match[str]) -> str:
+        name = _UNITS[match[2]]
+        if match[1] == "1":
+            name = re.sub(r"^(\w+?)s\b", r"\1", name)
+        return f"{_decimal_words(match[1])} {name}"
+
+    text = re.sub(rf"(?<![\d.,])({_INTEGER}(?:\.\d+)?)\s?({units})(?![A-Za-z])", measure, text)
+
+    # A bare four-digit number in this range is almost always a year.
+    text = re.sub(r"(?<![\w.,])(19\d\d|20\d\d)(?![\w]|[.,]\d)", lambda m: _year_words(int(m[1])), text)
+
+    def plain(match: re.Match[str]) -> str:
+        words = _decimal_words(match[0])
+        following = match.string[match.end():match.end() + 1]
+        return words + (" " if following.isalpha() else "")
+
+    # Digits glued to the end of a name ("MP3") are left for the voice to read.
+    return re.sub(rf"(?<![A-Za-z\d]){_INTEGER}(?:\.\d+)*", plain, text)
+
+
 def prepare_pronunciation(text: str) -> str:
-    """Expand common dates, clock times, and FRIDAY for clearer spoken output."""
+    """Expand dates, times, numbers and the name FRIDAY for clearer spoken output."""
     if not text:
         return ""
 
@@ -85,7 +181,7 @@ def prepare_pronunciation(text: str) -> str:
             parsed = date(int(match[1]), int(match[2]), int(match[3]))
         except ValueError:
             return match[0]
-        day = _ORDINALS.get(parsed.day, _number_words(parsed.day) + "th")
+        day = _ordinal_words(parsed.day)
         return f"{parsed.strftime('%B')} {day}, {_year_words(parsed.year)}"
 
     text = re.sub(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", iso_date, text)
@@ -103,7 +199,7 @@ def prepare_pronunciation(text: str) -> str:
         day_number = int(match.group("day"))
         if month not in _MONTHS or not 1 <= day_number <= 31:
             return match[0]
-        day = _ORDINALS.get(day_number, _number_words(day_number) + "th")
+        day = _ordinal_words(day_number)
         year = match.group("year")
         return f"{month.title()} {day}" + (f", {_year_words(int(year))}" if year else "")
 
@@ -144,12 +240,10 @@ def prepare_pronunciation(text: str) -> str:
         r"(A\.?M\.?|P\.?M\.?)?(?:\s+(IST|UTC|GMT))?(?!\d)",
         spoken_time, text, flags=re.IGNORECASE)
 
-    # Keep a weekday in a written date as a weekday, then spell the assistant's name.
-    text = re.sub(r"\bFriday(?=,?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d)",
-                  "__FRIDAY_WEEKDAY__", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bF\.?\s*R\.?\s*I\.?\s*D\.?\s*A\.?\s*Y\.?\b", "F. R. I. D. A. Y", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bFriday\b", "F. R. I. D. A. Y", text, flags=re.IGNORECASE)
-    return text.replace("__FRIDAY_WEEKDAY__", "Friday")
+    text = _expand_numbers(text)
+
+    # Say the assistant's name as a word, never as letters.
+    return re.sub(r"\bF\.R\.I\.D\.A\.Y\b(?:\.(?=\s+[a-z]))?|\bFRIDAY\b", "Friday", text)
 
 
 @dataclass
