@@ -333,10 +333,10 @@ def test_opening_a_website_starts_the_mode(screen, monkeypatch, tmp_path):
 
     monkeypatch.setattr(browser.default_browser_controller, "_launcher", lambda *a, **k: None)
     from agent.tool_registry import create_default_registry
-    from tools.friday_tools import register_friday_tools
+    from tools.jarvis_tools import register_jarvis_tools
 
     agent = _agent(tmp_path, NoModel())
-    agent.registry_factory = lambda: register_friday_tools(create_default_registry())
+    agent.registry_factory = lambda: register_jarvis_tools(create_default_registry())
     events = _turn(agent, "open google.com", "start")
     assert live.current("start").app == CHROME
     assert {"type": "mode", "continuous": True, "app": CHROME} in events

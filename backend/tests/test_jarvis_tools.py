@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from agent.persona import build_greeting, build_system_prompt
 from agent.tool_registry import create_default_registry
 from storage.memory import MemoryStore
-from tools import friday_tools, system
+from tools import jarvis_tools, system
 
 
 def test_memory_add_dedupe_and_forget(tmp_path):
@@ -33,19 +33,19 @@ def test_open_application_rejects_unsafe_names(name, monkeypatch):
 
 def test_protocol_runs_only_permitted_actions(monkeypatch):
     calls = []
-    monkeypatch.setitem(friday_tools.PROTOCOL_ACTIONS, "stop_music",
+    monkeypatch.setitem(jarvis_tools.PROTOCOL_ACTIONS, "stop_music",
                         lambda: calls.append("stop") or {"success": True})
-    monkeypatch.setattr(friday_tools, "load_protocols", lambda: {
+    monkeypatch.setattr(jarvis_tools, "load_protocols", lambda: {
         "test": [{"action": "shell"}, {"action": "stop_music"}]})
-    result = friday_tools.run_protocol("Test protocol")
+    result = jarvis_tools.run_protocol("Test protocol")
     assert calls == ["stop"]
     assert not result["success"]
     assert [s["success"] for s in result["steps"]] == [False, True]
 
 
 def test_registry_extension_is_idempotent():
-    registry = friday_tools.register_friday_tools(create_default_registry())
-    friday_tools.register_friday_tools(registry)
+    registry = jarvis_tools.register_jarvis_tools(create_default_registry())
+    jarvis_tools.register_jarvis_tools(registry)
     assert {"run_protocol", "open_application", "remember", "daily_briefing"} <= set(registry.list_tools())
     assert not registry.execute("set_volume", {"level": 500})["success"]
 

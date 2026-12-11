@@ -92,7 +92,7 @@ def test_a_click_still_pauses_when_nothing_can_be_shown(monkeypatch):
 
 
 def test_chosen_colour_is_remembered_and_checked(screen):
-    assert overlay_module.preferences() == {"color": "cyan", "edge": True}
+    assert overlay_module.preferences() == {"color": "orange", "edge": True}
     overlay_module.save_preferences("purple", False)
     assert overlay_module.preferences() == {"color": "purple", "edge": False}
     overlay_module.overlay.begin()

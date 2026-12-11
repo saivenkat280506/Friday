@@ -211,9 +211,9 @@ def say(agent, text, conv="c"):
 @pytest.fixture
 def agent(tmp_path):
     from agent.tool_registry import create_default_registry
-    from tools.friday_tools import register_friday_tools
+    from tools.jarvis_tools import register_jarvis_tools
 
-    return brain.Brain(Writer(), lambda: register_friday_tools(create_default_registry()), lambda **k: None,
+    return brain.Brain(Writer(), lambda: register_jarvis_tools(create_default_registry()), lambda **k: None,
                        ConversationStorage(tmp_path / "c.db"), NoTasks(), None, [], [], "")
 
 
@@ -244,9 +244,9 @@ def test_another_joke_is_a_different_joke(agent):
 
 def test_tool_list_offers_file_abilities():
     from agent.tool_registry import create_default_registry
-    from tools.friday_tools import register_friday_tools
+    from tools.jarvis_tools import register_jarvis_tools
 
-    registry = register_friday_tools(create_default_registry())
+    registry = register_jarvis_tools(create_default_registry())
     for name in ("search_files", "open_file", "create_file", "create_folder"):
         assert registry.get(name)
     assert registry.get("find_files") is None

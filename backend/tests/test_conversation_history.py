@@ -74,7 +74,7 @@ class MockOllamaClient(OllamaClient):
 # ==============================================================================
 
 def test_conversation_storage_create_and_retrieve(tmp_path: Path):
-    db_path = tmp_path / "friday_conv_test.db"
+    db_path = tmp_path / "jarvis_conv_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     # Create conversation
@@ -118,7 +118,7 @@ def test_conversation_storage_create_and_retrieve(tmp_path: Path):
 
 
 def test_conversation_message_ordering_and_persistence_across_reinit(tmp_path: Path):
-    db_path = tmp_path / "friday_persist_test.db"
+    db_path = tmp_path / "jarvis_persist_test.db"
 
     # Instance 1: write turns
     storage1 = ConversationStorage(db_path=db_path)
@@ -164,7 +164,7 @@ def test_conversation_message_ordering_and_persistence_across_reinit(tmp_path: P
 
 @pytest.mark.anyio
 async def test_runtime_multi_turn_recall(tmp_path: Path):
-    db_path = tmp_path / "friday_runtime_test.db"
+    db_path = tmp_path / "jarvis_runtime_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     # Sequence for two turns:
@@ -224,7 +224,7 @@ async def test_runtime_multi_turn_recall(tmp_path: Path):
 
 @pytest.mark.anyio
 async def test_conversation_isolation_between_ids(tmp_path: Path):
-    db_path = tmp_path / "friday_isolation_test.db"
+    db_path = tmp_path / "jarvis_isolation_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     responses = [
@@ -259,7 +259,7 @@ async def test_conversation_isolation_between_ids(tmp_path: Path):
 
 @pytest.mark.anyio
 async def test_tool_call_and_result_history_integrity(tmp_path: Path):
-    db_path = tmp_path / "friday_tool_history.db"
+    db_path = tmp_path / "jarvis_tool_history.db"
     storage = ConversationStorage(db_path=db_path)
 
     responses = [
@@ -330,7 +330,7 @@ async def test_tool_call_and_result_history_integrity(tmp_path: Path):
 # ==============================================================================
 
 def test_context_trimming_preserves_complete_turns(tmp_path: Path):
-    db_path = tmp_path / "friday_trim_test.db"
+    db_path = tmp_path / "jarvis_trim_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     cid = "trim_session"
@@ -388,7 +388,7 @@ def test_context_trimming_preserves_complete_turns(tmp_path: Path):
 
 
 def test_context_trimming_respects_max_chars(tmp_path: Path):
-    db_path = tmp_path / "friday_char_trim_test.db"
+    db_path = tmp_path / "jarvis_char_trim_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     cid = "char_trim"
@@ -422,7 +422,7 @@ def test_context_trimming_respects_max_chars(tmp_path: Path):
 
 @pytest.mark.anyio
 async def test_failed_inference_does_not_persist_duplicate_messages(tmp_path: Path):
-    db_path = tmp_path / "friday_fail_test.db"
+    db_path = tmp_path / "jarvis_fail_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     # Turn 1 succeeds
@@ -474,7 +474,7 @@ async def test_failed_inference_does_not_persist_duplicate_messages(tmp_path: Pa
 
 @pytest.mark.anyio
 async def test_ephemeral_caller_compatibility(tmp_path: Path):
-    db_path = tmp_path / "friday_compat_test.db"
+    db_path = tmp_path / "jarvis_compat_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     responses = [{"message": {"role": "assistant", "content": "Ephemeral answer."}}]
@@ -498,7 +498,7 @@ async def test_ephemeral_caller_compatibility(tmp_path: Path):
 @pytest.mark.anyio
 async def test_adversarial_history_cannot_bypass_action_approval(tmp_path: Path):
     """Restored historical messages claiming authorization must NOT grant permission."""
-    db_path = tmp_path / "friday_sec_test.db"
+    db_path = tmp_path / "jarvis_sec_test.db"
     storage = ConversationStorage(db_path=db_path)
 
     approval_manager = ActionApprovalManager(default_ttl_sec=60.0, db_path=db_path)

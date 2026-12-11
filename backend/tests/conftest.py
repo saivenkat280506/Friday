@@ -22,8 +22,8 @@ os.environ["FRIDAY_OVERLAY"] = "off"
 _PROD_PATH = Path(__file__).resolve().parent.parent / "data" / "friday.db"
 
 if "DATABASE_PATH" not in os.environ or Path(os.environ["DATABASE_PATH"]).resolve() == _PROD_PATH.resolve():
-    _test_db_dir = tempfile.mkdtemp(prefix="friday_test_session_")
-    _session_test_db = Path(_test_db_dir) / "test_friday.db"
+    _test_db_dir = tempfile.mkdtemp(prefix="jarvis_test_session_")
+    _session_test_db = Path(_test_db_dir) / "test_jarvis.db"
     os.environ["DATABASE_PATH"] = str(_session_test_db)
 
 # 2. Configure settings.database_path immediately
@@ -55,14 +55,6 @@ def fresh_computer_mode() -> None:
 
 
 @pytest.fixture(autouse=True)
-def private_data_dir(tmp_path_factory, monkeypatch) -> Path:
-    """Memory, contacts and other data files go to a fresh folder, never backend/data."""
-    folder = tmp_path_factory.mktemp("friday_data")
-    monkeypatch.setattr(settings, "data_dir", folder)
-    return folder
-
-
-@pytest.fixture(autouse=True)
 def guard_against_production_database() -> None:
     """Fail immediately if any test or singleton attempts to touch production database."""
     prod_resolved = CANONICAL_PROD_DB_PATH.resolve()
@@ -90,5 +82,5 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     db_env = os.environ.get("DATABASE_PATH")
     if db_env:
         p = Path(db_env)
-        if "friday_test_session_" in str(p.parent):
+        if "jarvis_test_session_" in str(p.parent):
             shutil.rmtree(p.parent, ignore_errors=True)

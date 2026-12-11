@@ -319,9 +319,9 @@ class NoTasks:
 
 def make_agent(tmp_path):
     from agent.tool_registry import create_default_registry
-    from tools.friday_tools import register_friday_tools
+    from tools.jarvis_tools import register_jarvis_tools
 
-    return brain.Brain(NoModel(), lambda: register_friday_tools(create_default_registry()), lambda **k: None,
+    return brain.Brain(NoModel(), lambda: register_jarvis_tools(create_default_registry()), lambda **k: None,
                        ConversationStorage(tmp_path / "c.db"), NoTasks(), None, [], [], "")
 
 
