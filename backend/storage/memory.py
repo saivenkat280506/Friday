@@ -1,13 +1,12 @@
 """Long-term memory: short facts about the user, kept in a local JSON file.
 
-Each fact is linked to the names and topics it mentions ("entities"). Recall
-scores facts by the words and entities they share with the question, then takes
-one hop: facts that share an entity with a strong match come along too, so
-"where does my sister live?" finds "My sister is Priya" and "Priya lives in Pune".
-
-The file stays a JSON list of {"fact", "saved", ...}: older copies are read as
-they are, and the original is kept once as memory.json.bak before the first
-rewrite in the new shape, so nothing is ever lost to the upgrade.
+The file stays a plain list of {"fact", "saved"} entries. On top of it:
+- a fact that updates an earlier one ("I live in Pune" after "I live in Delhi")
+  replaces it instead of piling up beside it;
+- people are facts too: "Asha is my project partner" lets "message my project
+  partner" find Asha;
+- each prompt is given only the facts that bear on it, plus who the user is;
+- passwords, one-time codes, card and ID numbers are never stored.
 """
 from __future__ import annotations
 
@@ -15,94 +14,164 @@ import json
 import os
 import re
 import threading
-import time
-import uuid
 from datetime import date
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set
+from typing import Dict, List, Optional
 
 from config.settings import settings
 
-MAX_FACTS = 2000
+MAX_FACTS = 300
 MAX_FACT_CHARS = 200
 
-_STOP = set("""a an the and or but of to in on at for from by with about as is are was were be been am i me my
-mine you your yours he she it its we our they their them this that these those what which who whom whose when where
-why how do does did done have has had will would can could should shall may might must not no yes so than then
-there here just also very really please tell know remember remembered forget said say says friday user like
-any some all one more most much many get got go going want need""".split())
-# Relations worth linking by, so "my sister" connects facts that never repeat a name.
-_RELATIONS = set("""mother mom mum father dad sister brother wife husband son daughter friend boss manager
-colleague girlfriend boyfriend partner uncle aunt cousin grandmother grandfather grandma grandpa teacher
-birthday anniversary home office job work college school car phone email city favourite favorite allergy
-allergic""".split())
+# Who the user is: kept in every prompt, and never pruned first.
+_CORE = re.compile(
+    r"^(?:my name is|call me|i(?:'m| am) called|i live in|i(?:'m| am) (?:from|based in)|i moved to|"
+    r"my home(?: city| town)? is|my city is|i work (?:at|as|for|in)|i study|i(?:'m| am) a student)\b", re.I)
+_SECRET = re.compile(
+    r"\b(?:pass(?:word|code|phrase)s?|pwd|otps?|one[- ]time (?:code|password)|verification code|cvv|cvc|tokens?|"
+    r"security code|(?:credit|debit|bank) card|card (?:number|no)|account (?:number|no)|iban|routing number|"
+    r"aadhaa?r|pan (?:card|number)|passport (?:number|no)|ssn|social security|licen[cs]e (?:number|no)|api[ _-]?keys?|"
+    r"secret key|private key|seed phrase|recovery (?:phrase|code)|(?:door|gate|atm)(?: \w+)? code|"
+    r"wi[- ]?fi(?: \w+)? (?:key|password))\b|\b(?:ghp_|sk-)\w|"
+    # A PIN the thing, not "I pin my notes".
+    r"\b(?:my|the|a|an|his|her|their|our|atm|upi|sim|card|bank|phone|door|gate|debit|credit) pins?\b|"
+    r"\bpins? ?(?:code|number|is|are|was|:|=|\d)|\bpin\b.*\d{3}", re.I)
+_LONG_NUMBER = re.compile(r"\d(?:[ -]?\d){8,}")
+# "Number" alone means a telephone; these make it an identity number.
+_ID_NUMBER = re.compile(r"\b(?:id|identity|policy|customer|member(?:ship)?|employee|voter|ration|uan|pf|tax|serial|"
+                        r"registration|insurance) (?:card )?number\b", re.I)
+_NAME = r"[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*)?"
+_PERSON_FIRST = re.compile(rf"^(?P<name>{_NAME}) is my (?P<rel>[a-z][a-z' -]{{1,40}}?)[.!]?$", re.I)
+_PERSON_LAST = re.compile(rf"^my (?P<rel>[a-z][a-z' -]{{1,40}}?) is (?:called |named )?(?P<name>{_NAME})[.!]?$", re.I)
+_MY_THING = re.compile(r"^my (?P<what>[a-z][a-z' -]{1,40}?) (?:is|are|was)\b", re.I)
+# Things a person has only one of, so a newer statement replaces the older one.
+_SINGLE = re.compile(
+    r"(?:^favou?rite [a-z ]+|(?:^| )(?:birthday|birth date|date of birth|anniversary|exams?|exam date|deadline|age|"
+    r"height|weight|name|nickname|address|email(?: id| address)?|(?:phone |mobile |roll )?number|home ?(?:town|city)|"
+    r"city|college|school|university|job|workplace|company|office|major|branch|semester|blood (?:group|type)))$")
+# The last word of a relation that makes the named one a person.
+_PEOPLE = set("friend partner lead leader mate roommate flatmate classmate teammate colleague coworker boss manager "
+              "mentor guide teacher professor tutor sir madam advisor adviser supervisor brother sister mother father "
+              "mom mum dad parent son daughter child wife husband spouse girlfriend boyfriend fiance fiancee uncle "
+              "aunt cousin nephew niece grandmother grandfather grandma grandpa neighbour neighbor doctor dentist "
+              "landlord landlady assistant client senior junior student intern buddy bestie crush guardian captain "
+              "coach trainer lawyer accountant driver maid cook principal hod director dean warden didi bhaiya anna akka".split())
+_NOT_A_NAME = set("this that it he she there what who today tomorrow tonight yesterday monday tuesday wednesday "
+                  "thursday friday saturday sunday".split())
+_STOP = set("the a an and or of to in on at for with is are was were be my me i you your it this that "
+            "what who whom whose when where which how do does did have has had about from by as so just "
+            "tell know remember please can could would will".split())
 
 
-def _words(text: str) -> List[str]:
-    return [w for w in re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))]
+def is_secret(fact: str) -> bool:
+    """Passwords, codes, card and ID numbers are never written down."""
+    if _SECRET.search(fact):
+        return True
+    for found in _LONG_NUMBER.finditer(fact):
+        # A phone number is kept only when called one; longer runs are cards.
+        if _ID_NUMBER.search(fact) or not (re.search(r"\b(?:phone|number|mobile)\b", fact, re.I) and len(re.sub(r"\D", "", found.group(0))) <= 13):
+            return True
+    return False
 
 
-def _stem(word: str) -> str:
-    word = re.sub(r"'s$", "", word)
-    for ending in ("ing", "ed", "es", "s"):
-        if len(word) > len(ending) + 3 and word.endswith(ending):
-            return word[: -len(ending)]
-    return word
+def is_core(fact: str) -> bool:
+    return bool(_CORE.match(fact.strip()))
 
 
-def keywords(text: str) -> Set[str]:
-    return {_stem(w) for w in _words(text) if w not in _STOP and len(w) > 1}
-
-
-def entities_of(text: str) -> List[str]:
-    """Names (capitalised words not opening the sentence), numbers and family words."""
-    found: List[str] = []
-    for index, match in enumerate(re.finditer(r"[A-Za-z][A-Za-z'’-]*|\d[\d ]{4,}\d", text)):
-        word = match.group(0).replace("’", "'")
-        plain = re.sub(r"'s$", "", word)
-        if word[0].isdigit():
-            found.append(re.sub(r"\D", "", word))
-        elif plain.lower() in _RELATIONS:
-            found.append(plain.lower())
-        elif word[0].isupper() and plain.lower() not in _STOP and (index > 0 or plain.lower() not in _STOP):
-            found.append(plain.lower())
-    return list(dict.fromkeys(found))
-
-
-_VAGUE = set("it that this those these them him her something everything anything last previous message messages "
-             "thing things said what just".split())
-
-
-def _target(keyword: str) -> str:
-    """What "forget X" names, with lead-in words removed; empty if X is only a pronoun or filler."""
-    text = " ".join(keyword.lower().replace("’", "'").split()).strip(" .!?,")
-    text = re.sub(r"^(?:(?:that|about|the fact that|the|what i said about|everything about)\s+)+", "", text)
-    meaningful = [w for w in _words(text) if w not in _STOP and w not in _VAGUE]
-    return text if meaningful and len(text) >= 3 else ""
-
-
-def _subject(fact: str) -> Optional[str]:
-    """"My sister's name is Priya" -> "my sister's name": what a newer fact replaces."""
-    match = re.match(r"^((?:my|i|the user(?:'s)?)\b[\w' ]{0,40}?)\s+(?:is|are|was)\s+\S", fact.strip(), re.I)
-    if not match:
+def person(fact: str) -> Optional[tuple]:
+    """("Asha", "project partner") for "Asha is my project partner" or "My project partner is Asha"."""
+    text = fact.strip()
+    found = _PERSON_FIRST.match(text)
+    if not found:
+        found = _PERSON_LAST.match(text)
+        if found and not found.group("name")[0].isupper():
+            found = None
+    if not found or found.group("name").split()[0].lower() in _NOT_A_NAME:
         return None
-    subject = " ".join(match.group(1).lower().replace("’", "'").split())
-    # "I am" style statements describe, they do not name one value.
-    return subject if subject not in ("i", "my", "the user") else None
+    relation = " ".join(found.group("rel").lower().split())
+    # "My friend in Delhi" is still a friend; "my favourite food" is nobody.
+    head = re.split(r" (?:in|at|from|of) ", relation)[0].split()[-1]
+    return (found.group("name"), relation) if head in _PEOPLE else None
+
+
+def slot(fact: str) -> Optional[str]:
+    """What the fact is about, when a newer fact on the same thing should replace it."""
+    text = fact.strip().lower()
+    if re.match(r"(?:i live in|i(?:'m| am) based in|i moved to|my home(?: city| town)? is|my city is)\b", text):
+        return "home"
+    if re.match(r"(?:my name is|call me|i(?:'m| am) called)\b", text):
+        return "name"
+    if re.match(r"i work (?:at|for|as|in)\b", text):
+        return "work"
+    if found := person(fact):
+        # Keyed by the person, so a second friend joins the first instead of replacing them.
+        return f"person {found[0].lower()}"
+    if (found := _MY_THING.match(text)) and _SINGLE.search(found.group("what").strip()):
+        return f"my {found.group('what').strip()}"
+    return None
+
+
+def _words(text: str) -> set:
+    return {w[:-1] if len(w) > 4 and w.endswith("s") else w
+            for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2 and w not in _STOP}
+
+
+def relevant(facts: List[str], query: str = "", limit: int = 12, recent: int = 20) -> List[str]:
+    """The facts worth putting in a prompt: who the user is, then what the request touches.
+
+    Without a request, the most recent facts stand in for relevance.
+    """
+    core = [f for f in facts if is_core(f)]
+    rest = [f for f in facts if not is_core(f)]
+    wanted = _words(query)
+    if wanted:
+        scored = sorted(((len(wanted & _words(f)), i) for i, f in enumerate(rest)), reverse=True)
+        chosen = {rest[i] for score, i in scored[:limit] if score > 0}
+    else:
+        chosen = set(rest[-recent:])
+    return [f for f in facts if f in chosen or f in core]
+
+
+def person_for(relation: str, facts: List[str]) -> Optional[str]:
+    """The name of "my project partner", from what the user has said."""
+    wanted = " ".join(relation.lower().split())
+    for fact in reversed(facts):
+        if (found := person(fact)) and found[1] == wanted:
+            return found[0]
+    return None
+
+
+def relation_of(name: str, facts: List[str]) -> Optional[str]:
+    wanted = name.strip().lower()
+    for fact in reversed(facts):
+        if (found := person(fact)) and (found[0].lower() == wanted or found[0].lower().split()[0] == wanted):
+            return found[1]
+    return None
+
+
+def user_name(facts: List[str]) -> str:
+    for fact in reversed(facts):
+        found = re.match(rf"(?:my name is|call me|i(?:'m| am) called) ({_NAME})", fact.strip(), re.I)
+        if found:
+            return found.group(1)
+    return ""
+
+
+def spoken(fact: str) -> str:
+    """The fact as said back to the user: "my" becomes "your"."""
+    swaps = {"i": "you", "i'm": "you're", "am": "are", "my": "your", "me": "you", "mine": "yours", "myself": "yourself"}
+    words = fact.strip().rstrip(".").split(" ")
+    out = [swaps.get(w.lower(), w) for w in words]
+    text = " ".join(out)
+    return text[:1].upper() + text[1:] + "."
 
 
 class MemoryStore:
     def __init__(self, path: Optional[Path] = None) -> None:
-        self._path = path
-        self._lock = threading.RLock()
+        self.path = path or settings.data_dir / "memory.json"
+        self._lock = threading.Lock()
 
-    @property
-    def path(self) -> Path:
-        # Resolved on use, so a data folder chosen after import (tests, the app) is honoured.
-        return self._path or settings.data_dir / "memory.json"
-
-    # -- reading and writing ---------------------------------------------------
-    def all(self) -> List[Dict[str, object]]:
+    def all(self) -> List[Dict[str, str]]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -112,196 +181,81 @@ class MemoryStore:
             if self.path.is_file():
                 os.replace(self.path, self.path.with_suffix(".corrupt.json"))
             return []
-        if not isinstance(data, list):
-            return []
-        facts = []
-        for item in data:
-            if isinstance(item, str) and item.strip():      # the oldest format: bare strings
-                item = {"fact": item.strip()}
-            if isinstance(item, dict) and item.get("fact"):
-                facts.append(item)
-        return facts
+        return [f for f in data if isinstance(f, dict) and f.get("fact")]
 
-    def facts(self) -> List[str]:
-        return [str(f["fact"]) for f in self.all()]
-
-    def _save(self, facts: List[Dict[str, object]]) -> None:
+    def _save(self, facts: List[Dict[str, str]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        backup = self.path.with_suffix(".json.bak")
-        if self.path.is_file() and not backup.exists():
-            backup.write_bytes(self.path.read_bytes())
-        for fact in facts:      # upgrade older entries in place
-            fact.setdefault("id", uuid.uuid4().hex[:10])
-            fact.setdefault("saved", date.today().isoformat())
-            fact["entities"] = entities_of(str(fact["fact"]))
-        self._write_json(self.path, facts)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(facts, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
 
-    # -- changing --------------------------------------------------------------
-    def add(self, fact: str, replace: bool = True) -> bool:
-        """Store a fact. Returns False if it was already remembered (or, with
-        replace=False, if it would contradict one already kept).
+    def update(self, fact: str) -> Dict[str, object]:
+        """Store a fact, replacing an older one on the same subject.
 
-        With replace=True (an explicit "remember"/"change"), a fact about the same
-        thing as an older one ("my favourite colour is green" after "...is blue")
-        replaces it. Facts noticed in passing use replace=False and never do.
+        Returns {"added": bool, "replaced": [older facts]}.
         """
-        clean = " ".join(fact.split())[:MAX_FACT_CHARS].rstrip(".")
+        clean = " ".join(fact.split())[:MAX_FACT_CHARS]
         if not clean:
             raise ValueError("There is nothing to remember.")
+        if is_secret(clean):
+            raise ValueError("I do not keep passwords, codes, or card and ID numbers.")
         with self._lock:
             facts = self.all()
-            if any(str(f["fact"]).lower().rstrip(".") == clean.lower() for f in facts):
-                return False
-            subject = _subject(clean)
-            if subject and not replace and any(_subject(str(f["fact"])) == subject for f in facts):
-                return False
-            kept = [f for f in facts if not subject or _subject(str(f["fact"])) != subject]
-            kept.append({"fact": clean, "saved": date.today().isoformat()})
-            self._save(kept[-MAX_FACTS:])
-            self._unforget(clean)
-        return True
+            if any(f["fact"].lower() == clean.lower() for f in facts):
+                return {"added": False, "replaced": []}
+            subject = slot(clean)
+            replaced = [f["fact"] for f in facts if subject and slot(f["fact"]) == subject]
+            facts = [f for f in facts if f["fact"] not in replaced]
+            facts.append({"fact": clean, "saved": date.today().isoformat()})
+            while len(facts) > MAX_FACTS:
+                # The oldest passing fact goes first; who the user is stays.
+                oldest = next((i for i, f in enumerate(facts) if not is_core(f["fact"])), 0)
+                facts.pop(oldest)
+            self._save(facts)
+        return {"added": True, "replaced": replaced}
 
-    def replace(self, old: str, new: str) -> List[str]:
-        """Swap every fact mentioning `old` for the one new fact. Returns what was replaced."""
-        with self._lock:
-            removed = self.forget(old) if len(old.strip()) >= 3 else []
-            if removed or new:
-                self.add(new)
-        return removed
-
-    def matching(self, keyword: str) -> List[str]:
-        """Facts a "forget X" would remove: X as whole words, or all of X's key words."""
-        needle = _target(keyword)
-        if not needle:
-            return []
-        pattern = re.compile(rf"(?<![\w']){re.escape(needle)}(?![\w'])", re.I)
-        found = [str(f["fact"]) for f in self.all() if pattern.search(str(f["fact"]))]
-        if not found:
-            # "Forget about my sister" when the fact reads "My sister is called Priya".
-            wanted = keywords(needle)
-            found = [str(f["fact"]) for f in self.all() if wanted and wanted <= keywords(str(f["fact"]))]
-        return found
+    def add(self, fact: str) -> bool:
+        """Store a fact. Returns False if it was already remembered."""
+        return bool(self.update(fact)["added"])
 
     def forget(self, keyword: str) -> List[str]:
-        """Delete the facts matching the keyword (see matching) and return what was removed."""
-        if not _target(keyword):
-            raise ValueError("Tell me which fact to forget, for example: forget my sister's name.")
-        with self._lock:
-            removed = self.matching(keyword)
-            if removed:
-                self._save([f for f in self.all() if str(f["fact"]) not in removed])
-                self._mark_forgotten(_target(keyword))
-        return removed
+        """Delete the one fact containing the keyword. If several do, nothing is deleted.
 
-    # -- forgotten topics, kept out of recalled chat ----------------------------
-    @property
-    def _forgotten_path(self) -> Path:
-        return self.path.with_name("memory_forgotten.json")
-
-    def forgotten(self) -> List[str]:
-        try:
-            data = json.loads(self._forgotten_path.read_text(encoding="utf-8"))
-            return [str(x) for x in data if isinstance(x, str)]
-        except (OSError, ValueError):
-            return []
-
-    def _mark_forgotten(self, needle: str) -> None:
-        words = sorted(keywords(needle))
-        if not words:
-            return
-        listed = [x for x in self.forgotten() if x != " ".join(words)] + [" ".join(words)]
-        self._write_json(self._forgotten_path, listed[-200:])
-
-    def _unforget(self, fact: str) -> None:
-        listed = self.forgotten()
-        has = keywords(fact)
-        kept = [x for x in listed if not set(x.split()) <= has]
-        if kept != listed:
-            self._write_json(self._forgotten_path, kept)
-
-    def is_forgotten(self, text: str) -> bool:
-        has = keywords(text)
-        return any(set(x.split()) <= has for x in self.forgotten())
-
-    def _write_json(self, path: Path, data: object) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
-
-    def clear(self) -> int:
-        """Forget everything: the facts, the backup copy and any trace of what was forgotten.
-
-        Only the time of the wipe is kept, so chat from before it is not recalled either.
+        Returns every match: more than one means they were all kept.
         """
+        needle = keyword.strip().lower()
+        if len(needle) < 3:
+            raise ValueError("Give at least three characters to identify what to forget.")
         with self._lock:
-            count = len(self.all())
-            self._write_json(self.path, [])
-            for leftover in (self.path.with_suffix(".json.bak"), self._forgotten_path,
-                             self.path.with_suffix(".corrupt.json")):
-                leftover.unlink(missing_ok=True)
-            self._write_json(self._cleared_path, {"at": time.time()})
-        return count
+            facts = self.all()
+            matches = [f["fact"] for f in facts if needle in f["fact"].lower()]
+            if len(matches) == 1:
+                self._save([f for f in facts if f["fact"] not in matches])
+        return matches
 
-    @property
-    def _cleared_path(self) -> Path:
-        return self.path.with_name("memory_cleared.json")
+    def forget_about(self, phrase: str) -> List[str]:
+        """Forget the fact a spoken phrase points at ("my home city", "Asha").
 
-    def cleared_at(self) -> float:
-        try:
-            return float(json.loads(self._cleared_path.read_text(encoding="utf-8")).get("at", 0))
-        except (OSError, ValueError, AttributeError, TypeError):
-            return 0.0
-
-    # -- recall ------------------------------------------------------------------
-    def relevant(self, query: str, limit: int = 6) -> List[str]:
-        """Facts that bear on the query: direct matches first, then one hop through shared entities."""
-        facts = self.all()
-        if not facts:
+        Every meaningful word must appear in it. Returns every match, and deletes
+        only when there is exactly one.
+        """
+        wanted = _words(phrase)
+        if not wanted:
             return []
-        wanted_words = keywords(query)
-        wanted_entities = set(entities_of(query)) | {w for w in wanted_words if w in _RELATIONS}
-        lowered = query.lower()
-        scored = []
-        for position, item in enumerate(facts):
-            text = str(item["fact"])
-            ents = set(item.get("entities") or entities_of(text))
-            # A name said in lower case ("sathish") still counts as that entity.
-            named = {e for e in ents if re.search(rf"\b{re.escape(e)}\b", lowered)}
-            score = 3.0 * len(named | (ents & wanted_entities)) + len(keywords(text) & wanted_words)
-            scored.append((score, position, text, ents))
-        direct = [s for s in scored if s[0] > 0]
-        direct.sort(key=lambda s: (-s[0], -s[1]))
-        chosen: List[str] = [s[2] for s in direct[:limit]]
-        # One hop: facts linked to the best matches by a shared name or relation.
-        linked: Set[str] = set()
-        for s in direct[:3]:
-            linked |= s[3]
-        if linked and len(chosen) < limit:
-            for score, position, text, ents in sorted(scored, key=lambda s: -s[1]):
-                if text not in chosen and ents & linked:
-                    chosen.append(text)
-                    if len(chosen) >= limit:
-                        break
-        return chosen
-
-    def core(self, limit: int = 12) -> List[str]:
-        """The newest facts, always in view whatever is asked."""
-        return self.facts()[-limit:]
-
-    def known_names(self) -> List[str]:
-        names: List[str] = []
-        for item in self.all():
-            names += re.findall(r"\b[A-Z][A-Za-z]{2,}\b", str(item["fact"]))
-        return [n for n in dict.fromkeys(names) if n.lower() not in _STOP and n not in ("The", "User")]
+        with self._lock:
+            facts = self.all()
+            subject = slot(f"{phrase} is x")
+            matches = [f["fact"] for f in facts if wanted <= _words(f["fact"])
+                       or (subject and slot(f["fact"]) == subject)]
+            if len(matches) == 1:
+                self._save([f for f in facts if f["fact"] not in matches])
+        return matches
 
 
-def relevant_facts(query: str, store: Optional[MemoryStore] = None, limit: int = 6) -> List[str]:
-    return (store or default_memory_store).relevant(query, limit)
-
-
-def merge(*lists: Iterable[str]) -> List[str]:
-    return list(dict.fromkeys(item for group in lists for item in group))
+def matching(facts: List[str], phrase: str) -> List[str]:
+    """Facts a phrase points at, without changing anything."""
+    wanted = _words(phrase)
+    return [f for f in facts if wanted and wanted <= _words(f)]
 
 
 default_memory_store = MemoryStore()

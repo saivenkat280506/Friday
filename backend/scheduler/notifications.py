@@ -25,7 +25,7 @@ class ConsoleNotificationChannel:
     def deliver(self, reminder: ReminderRecord) -> Tuple[bool, Optional[str]]:
         border = "=" * 64
         print(f"\n{border}")
-        print("  🔔 Friday REMINDER NOTIFICATION")
+        print("  🔔 FRIDAY REMINDER NOTIFICATION")
         print(border)
         print(f"  • ID:       {reminder.id}")
         print(f"  • Due:      {reminder.due_at} ({reminder.timezone})")
@@ -46,7 +46,7 @@ class MacOSNotificationChannel:
 
         # Escape backslashes and double quotes for AppleScript literal
         safe_text = reminder.text.replace("\\", "\\\\").replace('"', '\\"')
-        safe_title = "Friday Reminder"
+        safe_title = "FRIDAY Reminder"
 
         script = (
             f'display notification "{safe_text}" with title "{safe_title}"'

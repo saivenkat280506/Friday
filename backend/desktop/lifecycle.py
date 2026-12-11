@@ -217,21 +217,21 @@ class DesktopLifecycleManager:
         # 1. Explicit override via environment
         env_python = os.environ.get("FRIDAY_PYTHON")
         if env_python and Path(env_python).is_file():
-            return Path(env_python)
+            return Path(env_python).resolve()
 
         # 2. Virtual environment in project root
         venv_python = self.project_root / ".venv" / "bin" / "python"
         if venv_python.is_file():
-            return venv_python
+            return venv_python.resolve()
 
         # 3. Virtual environment in user home
         user_venv = Path.home() / ".friday" / "venv" / "bin" / "python"
         if user_venv.is_file():
-            return user_venv
+            return user_venv.resolve()
 
         # 4. Current running Python interpreter
         if Path(sys.executable).is_file():
-            return Path(sys.executable)
+            return Path(sys.executable).resolve()
 
         raise StartupError(
             "Could not locate a valid Python interpreter. "

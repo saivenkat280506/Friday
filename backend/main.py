@@ -42,7 +42,7 @@ def check_ollama_runtime(base_url: str, expected_model: str) -> dict[str, str | 
 def print_health_report() -> int:
     """Print system configuration and verified asset health report."""
     print("=" * 68)
-    print("  Friday Foundation Diagnostics")
+    print("  FRIDAY Foundation Diagnostics")
     print("  Fully Local, Autonomous AI Agent (macOS / Apple Silicon)")
     print("=" * 68)
     print(f"System:       {platform.system()} {platform.release()} ({platform.machine()})")
@@ -104,7 +104,7 @@ def print_health_report() -> int:
 async def run_agent_demonstration(prompt: str, conversation_id: Optional[str] = None) -> int:
     """Execute live local agent demonstration with explicit runtime/model output separation."""
     print("=" * 68)
-    print("  Friday Local Agent Demonstration")
+    print("  FRIDAY Local Agent Demonstration")
     print("  End-to-End Tool Calling Loop (Ollama + Python Runtime)")
     if conversation_id:
         print(f"  Conversation ID:      {conversation_id}")
@@ -165,7 +165,7 @@ def handle_music_command(action: str) -> int:
     from tools.music import default_music_controller
 
     print("=" * 68)
-    print(f"  Friday Music Controller (Command: {action.upper()})")
+    print(f"  FRIDAY Music Controller (Command: {action.upper()})")
     print("=" * 68)
 
     if action == "test":
@@ -223,7 +223,7 @@ def handle_reminder_create(text: str, due: str) -> int:
 
     res = create_reminder(text=text, due_time=due)
     print("=" * 68)
-    print("  Friday Scheduled Reminders: CREATE")
+    print("  FRIDAY Scheduled Reminders: CREATE")
     print("=" * 68)
     if res.get("success"):
         rem = res["reminder"]
@@ -244,7 +244,7 @@ def handle_reminder_list(status: str = "all") -> int:
 
     res = list_reminders(status=status)
     print("=" * 68)
-    print(f"  Friday Scheduled Reminders: LIST (Filter: {status.upper()})")
+    print(f"  FRIDAY Scheduled Reminders: LIST (Filter: {status.upper()})")
     print("=" * 68)
     reminders = res.get("reminders", [])
     if not reminders:
@@ -262,7 +262,7 @@ def handle_reminder_cancel(reminder_id: str) -> int:
 
     res = cancel_reminder(reminder_id=reminder_id)
     print("=" * 68)
-    print("  Friday Scheduled Reminders: CANCEL")
+    print("  FRIDAY Scheduled Reminders: CANCEL")
     print("=" * 68)
     if res.get("success"):
         print(f"  [OK] {res['message']}")
@@ -277,7 +277,7 @@ async def handle_run_scheduler() -> int:
     from scheduler.reminder_scheduler import default_scheduler
 
     print("=" * 68)
-    print("  Friday Reminder Scheduler Service")
+    print("  FRIDAY Reminder Scheduler Service")
     print("  Monitoring SQLite for due alerts. Press Ctrl+C to stop.")
     print("=" * 68)
     default_scheduler.start()
@@ -296,7 +296,7 @@ async def handle_poll_scheduler() -> int:
     from scheduler.reminder_scheduler import default_scheduler
 
     print("=" * 68)
-    print("  Friday Reminder Scheduler: Single Poll Check")
+    print("  FRIDAY Reminder Scheduler: Single Poll Check")
     print("=" * 68)
     results = await default_scheduler.poll_once()
     if not results:
@@ -315,7 +315,7 @@ def handle_list_conversations() -> int:
     from storage.conversation import default_conversation_storage
     convs = default_conversation_storage.list_conversations(limit=25)
     print("=" * 68)
-    print("  Friday Persistent Conversation History")
+    print("  FRIDAY Persistent Conversation History")
     print("=" * 68)
     if not convs:
         print("  No stored conversations found.")
@@ -349,7 +349,7 @@ def handle_task_list(status: str = "all") -> int:
     filter_status = None if status == "all" else TaskStatus(status)
     tasks = default_task_storage.list_tasks(status=filter_status, limit=30)
     print("=" * 68)
-    print(f"  Friday Persistent Task Lifecycle: LIST (Filter: {status.upper()})")
+    print(f"  FRIDAY Persistent Task Lifecycle: LIST (Filter: {status.upper()})")
     print("=" * 68)
     if not tasks:
         print("  No persistent tasks found matching filter.")
@@ -369,7 +369,7 @@ def handle_task_show(task_id: str) -> int:
 
     task = default_task_storage.get_task(task_id)
     print("=" * 68)
-    print(f"  Friday Task Details: {task_id}")
+    print(f"  FRIDAY Task Details: {task_id}")
     print("=" * 68)
     if not task:
         print(f"  [Not Found] Task '{task_id}' does not exist.")
@@ -400,7 +400,7 @@ def handle_task_cancel(task_id: str) -> int:
     from storage.tasks import InvalidTaskStateTransitionError, TaskNotFoundError, default_task_storage
 
     print("=" * 68)
-    print(f"  Friday Task Cancellation: {task_id}")
+    print(f"  FRIDAY Task Cancellation: {task_id}")
     print("=" * 68)
     try:
         updated = default_task_storage.cancel_task(task_id, reason="Cancelled via CLI")
@@ -423,7 +423,7 @@ def handle_task_recover() -> int:
     from storage.tasks import default_task_storage
 
     print("=" * 68)
-    print("  Friday Task Crash Recovery Audit")
+    print("  FRIDAY Task Crash Recovery Audit")
     print("  Scanning database for active tasks abandoned by process shutdown...")
     print("=" * 68)
     recovered = default_task_storage.recover_interrupted_tasks()
@@ -446,7 +446,7 @@ def handle_ledger_list(status: str = "all") -> int:
     filter_status = None if status == "all" else ActionLedgerStatus(status)
     attempts = default_action_ledger.list_attempts(status=filter_status, limit=30)
     print("=" * 68)
-    print(f"  Friday Action Idempotency Ledger: LIST (Filter: {status.upper()})")
+    print(f"  FRIDAY Action Idempotency Ledger: LIST (Filter: {status.upper()})")
     print("=" * 68)
     if not attempts:
         print("  No action attempts found matching filter.")
@@ -465,7 +465,7 @@ def handle_ledger_show(attempt_id: str) -> int:
 
     attempt = default_action_ledger.get_attempt(attempt_id)
     print("=" * 68)
-    print(f"  Friday Action Ledger Details: {attempt_id}")
+    print(f"  FRIDAY Action Ledger Details: {attempt_id}")
     print("=" * 68)
     if not attempt:
         print(f"  [Not Found] Action attempt '{attempt_id}' does not exist.")
@@ -505,7 +505,7 @@ async def handle_ledger_reconcile(attempt_id: str) -> int:
 
     attempt = default_action_ledger.get_attempt(attempt_id)
     print("=" * 68)
-    print(f"  Friday Action Outcome Reconciliation: {attempt_id}")
+    print(f"  FRIDAY Action Outcome Reconciliation: {attempt_id}")
     print("=" * 68)
     if not attempt:
         print(f"  [Not Found] Action attempt '{attempt_id}' does not exist.")
@@ -570,7 +570,7 @@ async def handle_voice_session(
     active_cid = conversation_id or f"conv_voice_{uuid.uuid4().hex[:8]}"
 
     print("=" * 68)
-    print("  Friday Local Voice Interaction Session")
+    print("  FRIDAY Local Voice Interaction Session")
     print(f"  Conversation ID: {active_cid}")
     print("  Microphone → Whisper STT → Ollama Agent → Pocket TTS → Audio")
     print("=" * 68)
@@ -730,7 +730,7 @@ def handle_voice_speak(text: str) -> int:
     from voice import TextToSpeechEngine
 
     print("=" * 68)
-    print("  Friday Text-to-Speech Output Test")
+    print("  FRIDAY Text-to-Speech Output Test")
     print("=" * 68)
     print(f"Text: \"{text}\"")
     engine = TextToSpeechEngine()
@@ -752,7 +752,7 @@ async def handle_voice_benchmark() -> int:
     from voice import VoicePipeline
 
     print("=" * 68)
-    print("  Friday Local Voice Interaction Benchmark")
+    print("  FRIDAY Local Voice Interaction Benchmark")
     print("  Independent latency profiling on Apple Silicon")
     print("=" * 68)
 
