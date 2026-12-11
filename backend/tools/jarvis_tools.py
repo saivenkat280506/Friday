@@ -24,7 +24,7 @@ from tools.computer import (
     open_folder, quit_application, set_dark_mode, type_text,
 )
 from tools.files import create_file, create_folder, open_file, search_files
-from tools.messaging import find_contact, save_contact, whatsapp_message
+from tools.messaging import whatsapp_message
 from tools.vision import look_at_screen, look_through_camera
 from tools.system import get_system_status, lock_screen, open_application, set_volume
 
@@ -98,20 +98,29 @@ def run_protocol(name: str) -> Dict[str, Any]:
 
 
 def remember(fact: str) -> Dict[str, Any]:
-    added = default_memory_store.add(fact)
-    return {"success": True, "message": "Remembered." if added else "I already knew that."}
+    try:
+        outcome = default_memory_store.update(fact)
+    except ValueError as exc:      # nothing to keep, or a secret that must not be kept
+        return {"success": False, "error": str(exc)}
+    if not outcome["added"]:
+        return {"success": True, "message": "I already knew that."}
+    if outcome["replaced"]:
+        return {"success": True, "message": "Updated. I have replaced what I knew before.",
+                "replaced": outcome["replaced"]}
+    return {"success": True, "message": "Remembered."}
 
 
-def recall(topic: str = "") -> Dict[str, Any]:
-    """Everything remembered, or only what bears on a topic."""
-    facts = default_memory_store.relevant(topic, limit=8) if topic.strip() else default_memory_store.facts()
-    return {"success": True, "facts": facts, "topic": topic.strip()}
+def recall() -> Dict[str, Any]:
+    return {"success": True, "facts": [f["fact"] for f in default_memory_store.all()]}
 
 
 def forget(keyword: str) -> Dict[str, Any]:
     removed = default_memory_store.forget(keyword)
     if not removed:
         return {"success": False, "error": "Nothing in memory matches that."}
+    if len(removed) > 1:
+        return {"success": False, "matches": removed,
+                "error": f"Several facts match, so nothing was deleted: {'; '.join(removed[:5])}"}
     return {"success": True, "forgotten": removed}
 
 
@@ -200,19 +209,6 @@ class LookArgs(_Args):
     question: str = Field(..., min_length=1, max_length=300)
 
 
-class RecallArgs(_Args):
-    topic: str = Field("", max_length=100)
-
-
-class SaveContactArgs(_Args):
-    name: str = Field(..., min_length=1, max_length=60)
-    number: str = Field(..., min_length=6, max_length=120)
-
-
-class ContactArgs(_Args):
-    name: str = Field(..., min_length=1, max_length=60)
-
-
 class RememberArgs(_Args):
     fact: str = Field(..., min_length=1, max_length=200)
 
@@ -221,7 +217,7 @@ class ForgetArgs(_Args):
     keyword: str = Field(..., min_length=3, max_length=100)
 
 
-def register_friday_tools(registry: ToolRegistry) -> ToolRegistry:
+def register_jarvis_tools(registry: ToolRegistry) -> ToolRegistry:
     """Add the agentic desktop tools to an existing registry."""
     def schema(prop: str, kind: str, description: str) -> Dict[str, Any]:
         return {"type": "object",
@@ -291,7 +287,7 @@ def register_friday_tools(registry: ToolRegistry) -> ToolRegistry:
          type_text, TypeArgs, RetrySafety.NON_IDEMPOTENT),
         ("whatsapp_message",
          "Write a WhatsApp message to a contact. Use for anything on WhatsApp, never the browser. "
-         "It only drafts; sending needs the user's spoken approval.",
+         "It only drafts: the user presses send.",
          {"type": "object", "properties": {
              "contact": {"type": "string", "description": "Contact name"},
              "message": {"type": "string", "description": "Message text"}},
@@ -301,17 +297,8 @@ def register_friday_tools(registry: ToolRegistry) -> ToolRegistry:
          schema("name", "string", "Protocol name"), run_protocol, ProtocolArgs, safe),
         ("remember", "Save a lasting fact about the user when asked to remember it.",
          schema("fact", "string", "The fact, as one short sentence"), remember, RememberArgs, safe),
-        ("recall", "What is remembered about the user, optionally only about one topic or person.",
-         {"type": "object", "properties": {"topic": {"type": "string", "description": "Person or topic, or empty"}},
-          "required": []}, recall, RecallArgs, read),
-        ("save_contact", "Save or update a contact's phone number for WhatsApp, when the user gives one.",
-         {"type": "object", "properties": {
-             "name": {"type": "string", "description": "Contact name"},
-             "number": {"type": "string", "description": "Phone number as said"}},
-          "required": ["name", "number"]}, save_contact, SaveContactArgs, safe),
-        ("find_contact", "Look up a contact's saved phone number.",
-         schema("name", "string", "Contact name"), find_contact, ContactArgs, read),
-        ("forget", "Delete remembered facts containing a keyword, only when the user asks.",
+        ("recall", "List everything remembered about the user.", empty, recall, NoArgs, read),
+        ("forget", "Delete the one remembered fact containing a keyword, only when the user asks.",
          schema("keyword", "string", "Word identifying the fact"), forget, ForgetArgs, safe),
     ]
     for name, description, params, handler, model, safety in specs:

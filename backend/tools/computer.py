@@ -5,7 +5,6 @@ script itself. Some actions need Automation or Accessibility permission.
 """
 from __future__ import annotations
 
-import html
 import json
 import re
 import subprocess
@@ -16,7 +15,7 @@ from typing import Any, Dict, List
 from tools.system import set_volume
 
 _APP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&+_-]{0,63}$")
-_PROTECTED = {"finder", "friday", "j.a.r.v.i.s."}
+_PROTECTED = {"finder", "friday", "f.r.i.d.a.y."}
 _TERMINALS = {"terminal", "iterm", "iterm2", "warp", "ghostty", "kitty", "alacritty", "hyper",
               "script editor", "opencode"}
 
@@ -106,11 +105,24 @@ def change_volume(delta: int) -> Dict[str, Any]:
 
 
 def create_note(text: str) -> Dict[str, Any]:
-    body = html.escape(text.strip()).replace("\n", "<br>")
-    if not body:
+    """A new note in Notes, typed on screen where the user can watch."""
+    from tools import hands
+    from tools.overlay import overlay
+
+    words = text.strip()
+    if not words:
         return {"success": False, "error": "The note is empty."}
-    return _run(["on run argv", 'tell application "Notes" to make new note with properties {body:item 1 of argv}',
-                 "end run"], "Noted.", body)
+    ticket, result = overlay.begin("Notes", "Writing your note"), {"success": False}
+    try:
+        result = hands.press_keys("cmd+n", app="Notes")
+        if result.get("success"):
+            time.sleep(0.8)                  # the new note takes a moment to accept typing
+            result = hands.type_words(words, app="Notes", in_place=True)
+    finally:
+        overlay.end("done" if result.get("success") else "stopped", ticket=ticket)
+    if result.get("success"):
+        return {"success": True, "message": "I have typed your note in Notes."}
+    return result
 
 
 def set_dark_mode(enabled: bool) -> Dict[str, Any]:

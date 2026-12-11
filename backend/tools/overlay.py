@@ -24,7 +24,7 @@ from config.settings import settings
 logger = logging.getLogger(__name__)
 
 COLOURS = ("cyan", "blue", "purple", "green", "orange", "red", "yellow", "black")
-_DEFAULTS: Dict[str, Any] = {"color": "cyan", "edge": True}
+_DEFAULTS: Dict[str, Any] = {"color": "orange", "edge": True}
 _KEY_SYMBOLS = {"cmd": "⌘", "shift": "⇧", "alt": "⌥", "ctrl": "⌃", "return": "⏎", "tab": "⇥", "escape": "esc",
                 "delete": "⌫", "up": "↑", "down": "↓", "left": "←", "right": "→"}
 # The shortest pause before a click, in which moving the mouse still stops it.

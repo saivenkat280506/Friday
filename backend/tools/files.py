@@ -192,7 +192,9 @@ def create_folder(name: str, folder: str = "desktop") -> Dict[str, Any]:
     except OSError:
         return {"success": False, "error": "I could not create that folder."}
     _last_results[:] = [path]
-    return {"success": True, "path": str(path), "message": f"Created the folder {path.name} in your {root.name} folder."}
+    shown = " It is showing in Finder." if reveal_path(path)["success"] else ""
+    return {"success": True, "path": str(path),
+            "message": f"Created the folder {path.name} in your {root.name} folder.{shown}"}
 
 
 def _open(args: List[str], message: str) -> Dict[str, Any]:
@@ -262,12 +264,7 @@ def open_file(query: str, folder: str = "") -> Dict[str, Any]:
     if found["by_contents"]:
         return {"success": False, "error": f"No file is named {query}, though {found['count']} mention it. "
                                            "Say open the first one if that is what you meant."}
-    exact = [p for p in _last_results if p.stem.lower() == query.strip().lower()]
-    if found["count"] == 1 or len(exact) == 1:
-        return open_path(exact[0] if len(exact) == 1 else _last_results[0])
-    # Several candidates: opening the wrong one is worse than asking.
-    listed = " ".join(f"{lead} {item['name']}, in {item['folder']}." for lead, item in
-                      zip(("First:", "Second:", "Third:", "Fourth:"), found["files"][:4]))
-    return {"success": True, "choose": True, "count": found["count"], "files": found["files"],
-            "message": f"I found {found['count']} files matching {query}. {listed} Which one should I open? "
-                       "Say open the first one, or the second."}
+    outcome = open_path(_last_results[0])
+    if outcome["success"] and found["count"] > 1:
+        outcome["message"] += f" It is the newest of {found['count']} matches."
+    return outcome

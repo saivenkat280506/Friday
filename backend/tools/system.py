@@ -67,6 +67,22 @@ def get_system_status() -> Dict[str, Any]:
     }
 
 
+def cpu_temperature() -> Dict[str, Any]:
+    """What can honestly be said about heat: macOS gives the temperature only to an administrator."""
+    try:
+        out = _run(["/usr/bin/pmset", "-g", "therm"], timeout=3.0).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    limit = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", out)
+    if limit and int(limit.group(1)) < 100:
+        heat = f"macOS is holding the processor to {limit.group(1)} percent speed, so it is running hot."
+    else:
+        heat = "macOS reports no heat throttling."
+    load = get_system_status()["cpu_load_percent"]
+    return {"success": True, "message": "I can't read the exact CPU temperature without administrator access. "
+                                        f"{heat} Processor load is {load} percent."}
+
+
 def _dock_apps() -> Dict[str, str]:
     """Names and locations of the apps pinned in the Dock."""
     try:
