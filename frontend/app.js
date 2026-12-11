@@ -47,9 +47,9 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentState = "standby";
   let isProcessing = false;
   let approvalPending = false;
-  let approvalKind = "";      // "whatsapp_send" may be answered with a bare yes, briefly
-  let approvalAskedAt = 0;
-  let approvalEndedAt = 0;    // when the approval question itself finished playing, never later speech
+  let approvalKind = "";     // "message" for a WhatsApp message read back and waiting
+  let approvalAt = 0;        // when it began waiting
+  let readBackCut = false;   // its read-back was cut off, so approving needs the name
   let speakerEnabled = true;
   let latestMeasuredLatency = null;
   let lastDiagnostics = null;
@@ -187,20 +187,27 @@ document.addEventListener("DOMContentLoaded", () => {
   const player = new SpeechPlayer(BRIDGE_URL);
   player.onerror = (err) => {
     console.error("Speech output failed:", err);
-    window.FridayHud?.log(`VOICE OUTPUT · ${err.message}`, false);
+    if (approvalPending) readBackCut = true;
+    window.JarvisHud?.log(`VOICE OUTPUT · ${err.message}`, false);
   };
 
   function speakResponse(text) {
     if (speakerEnabled) {
-      const chunker = new FridayVAD.SentenceChunker((s) => player.say(s));
+      const chunker = new JarvisVAD.SentenceChunker((s) => player.say(s));
       chunker.push(text);
       chunker.flush();
     }
     return player.drained();
   }
 
+  /** Stop speaking. A read-back cut short has not been heard. */
+  function cutSpeech() {
+    if (approvalPending && (player.active || isProcessing)) readBackCut = true;
+    return player.stop();
+  }
+
   function stopSpeech() {
-    player.stop();
+    cutSpeech();
   }
 
   // One place decides what the reactor shows while FRIDAY is busy.
@@ -341,7 +348,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Initial check and periodic polling (reasonable 4-second interval)
   checkBridgeStatus();
-  setInterval(checkBridgeStatus, 4000);
+  // Retry quickly while the backend is away; once it answers, check far less often.
+  let checkedAt = Date.now();
+  setInterval(() => {
+    if (bridgeConnected && (document.hidden || Date.now() - checkedAt < 20000)) return;
+    checkedAt = Date.now();
+    checkBridgeStatus();
+  }, 4000);
 
   // --- 7. Genuine Chat Message Rendering with Timestamps ---
   let chatHistory = [];
@@ -576,12 +589,13 @@ document.addEventListener("DOMContentLoaded", () => {
   let heardBeforeCut = null;
 
   function halt() {
+    const progress = cutSpeech();
     if (currentTurn) {
       currentTurn.cancel();
       currentTurn = null;
       isProcessing = false;
     }
-    return player.stop();
+    return progress;
   }
 
   /** The user wants FRIDAY to stop and listen. */
@@ -630,24 +644,24 @@ document.addEventListener("DOMContentLoaded", () => {
   async function submitCommand(query) {
     if (!query) return;
     // A step in progress is finished first; only "stop", or a long scroll, gives way.
-    if (currentTurn?.task && !currentTurn.yields && !FridayVAD.isStopPhrase(query)) {
+    if (currentTurn?.task && !currentTurn.yields && !JarvisVAD.isStopPhrase(query)) {
       waiting.push(query);
       commandInput.value = "";
       sendBtn.disabled = true;
-      window.FridayHud?.log(`NEXT · ${query.slice(0, 50)}`);
+      window.JarvisHud?.log(`NEXT · ${query.slice(0, 50)}`);
       return;
     }
     if (currentTurn?.yields) {
       // Anything already waiting was said first, so it goes first.
-      if (waiting.length && !FridayVAD.isStopPhrase(query)) {
+      if (waiting.length && !JarvisVAD.isStopPhrase(query)) {
         waiting.push(query);
         query = waiting.shift();
       }
       currentTurn.wrapUp();
     }
     interrupt({ keepQueue: true });
-    if (FridayVAD.isStopPhrase(query)) waiting.length = 0;
-    if (FridayVAD.isResume(query) && unsaid && Date.now() - unsaid.at < 300000) {
+    if (JarvisVAD.isStopPhrase(query)) waiting.length = 0;
+    if (JarvisVAD.isResume(query) && unsaid && Date.now() - unsaid.at < 300000) {
       resumeReply(query);
       return;
     }
@@ -670,7 +684,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const turn = {
       // In computer mode a new turn is presumed to be a step until it proves otherwise,
       // so the next thing said cannot cut it off in its first moment.
-      task: Boolean(computerApp) && !FridayVAD.isStopPhrase(query),
+      task: Boolean(computerApp) && !JarvisVAD.isStopPhrase(query),
       yields: false,
       wrapped: false,
       // A scroll that makes way for the next step has done its job.
@@ -687,7 +701,7 @@ document.addEventListener("DOMContentLoaded", () => {
       },
     };
     currentTurn = turn;
-    const chunker = new FridayVAD.SentenceChunker((sentence) => {
+    const chunker = new JarvisVAD.SentenceChunker((sentence) => {
       if (speakerEnabled && !controller.signal.aborted) player.say(sentence);
     });
     const started = performance.now();
@@ -705,9 +719,9 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (event.type === "status") {
         reply.status = `${event.text}…`;
         // Say something while a slow lookup runs, as a person would.
-        if (event.text.startsWith("Searching") && !reply.text && !reply.filler && speakerEnabled) {
+        if (event.say && !reply.text && !reply.filler && speakerEnabled) {
           reply.filler = true;
-          player.say("Let me look that up.");
+          player.say(event.say);
         }
       } else if (event.type === "plan") {
         reply.status = `${event.steps.length} steps: ${event.steps.map((s) => s.text).join(" → ")}`;
@@ -724,7 +738,7 @@ document.addEventListener("DOMContentLoaded", () => {
         trackControl(reply, event);
         // Steps queued behind a failed one assumed it had worked.
         if (event.state === "stopped" && waiting.length) {
-          window.FridayHud?.log(`DROPPED ${waiting.length} QUEUED STEP(S)`, false);
+          window.JarvisHud?.log(`DROPPED ${waiting.length} QUEUED STEP(S)`, false);
           waiting.length = 0;
         }
       } else if (event.type === "route") {
@@ -735,12 +749,12 @@ document.addEventListener("DOMContentLoaded", () => {
         reply.sources = reply.sources.concat(event.items);
       } else if (event.type === "approval") {
         approvalPending = true;
-        approvalKind = event.kind || "";
-        approvalAskedAt = Date.now();
-        approvalEndedAt = 0;
+        approvalKind = event.kind || "action";
+        approvalAt = Date.now();
+        readBackCut = false;
         waiting.length = 0;      // nothing queued may answer a question it has not heard
       } else if (event.type === "corrected") {
-        window.FridayHud?.log(event.text.toUpperCase());
+        window.JarvisHud?.log(event.text.toUpperCase());
       }
       paintAgent(reply);
       chatScroll.scrollTop = chatScroll.scrollHeight;
@@ -778,13 +792,6 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       if (!controller.signal.aborted) {
         chunker.flush();
-        if (approvalPending && approvalKind) {
-          // The question is now fully queued: the window opens when it has finished playing.
-          const askedAt = approvalAskedAt;
-          player.drained().then(() => {
-            if (approvalPending && approvalAskedAt === askedAt && !approvalEndedAt) approvalEndedAt = Date.now();
-          });
-        }
         reply.streaming = false;
         reply.finishedAt = Date.now();
         reply.status = "";
@@ -803,7 +810,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Hooks used by the HUD, voice and stage layers
-  window.FridayCore = {
+  window.JarvisCore = {
     bridgeUrl: BRIDGE_URL,
     submit: submitCommand,
     interrupt,
@@ -821,10 +828,10 @@ document.addEventListener("DOMContentLoaded", () => {
     speechEndedAt: () => player.endedAt,
     outputLevel: () => player.level(),
     state: () => currentState,
-    needsApproval: () => approvalPending,
-    approvalKind: () => approvalKind,
-    approvalAskedAt: () => approvalAskedAt,
-    approvalEndedAt: () => approvalEndedAt,
+    // False, or the kind of approval waiting ("message" or "action").
+    needsApproval: () => (approvalPending ? approvalKind || "action" : false),
+    // True once the read-back of a waiting message has been played to its end.
+    readBackHeard: () => approvalPending && !readBackCut && !player.active && player.endedAt >= approvalAt,
     // True shortly after FRIDAY asked something, when a one-word reply makes sense.
     awaitingAnswer() {
       const last = chatHistory[chatHistory.length - 1];

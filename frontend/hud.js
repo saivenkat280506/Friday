@@ -3,7 +3,7 @@
  * cursor style picker. Loaded last; talks to the rest through window events.
  */
 document.addEventListener("DOMContentLoaded", () => {
-  const core = window.FridayCore;
+  const core = window.JarvisCore;
   const $ = (id) => document.getElementById(id);
   const SVG = "http://www.w3.org/2000/svg";
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -45,7 +45,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function level() {
     if (core.isSpeaking()) return core.outputLevel();
-    const voice = window.FridayVoice;
+    const voice = window.JarvisVoice;
     return voice?.isOn() ? voice.level() : 0;
   }
 
@@ -69,6 +69,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (!still) setInterval(drawWave, 40);
 
+  // --- Rest when nothing is happening ---
+  // The turning rings repaint every frame, which warms a laptop for no news.
+  const IDLE = ["standby", "hearing", "offline"];
+  setInterval(() => {
+    const resting = document.hidden
+      || (IDLE.includes(core.state()) && !core.isBusy() && !document.body.dataset.control);
+    document.body.classList.toggle("resting", resting);
+  }, 500);
+
   // --- Computer use lights the window too ---
   const LINGER = { done: 1800, stopped: 2200, waiting: 14000 };
   let fade = null;
@@ -82,7 +91,7 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("friday:turn", () => showControl(""));
   window.addEventListener("friday:mode", ({ detail }) => {
     if (detail.on !== document.body.classList.contains("computer-mode")) {
-      window.FridayHud?.log(detail.on ? `COMPUTER MODE · ${detail.app.toUpperCase()}` : "COMPUTER MODE OFF");
+      window.JarvisHud?.log(detail.on ? `COMPUTER MODE · ${detail.app.toUpperCase()}` : "COMPUTER MODE OFF");
     }
     document.body.classList.toggle("computer-mode", detail.on);
   });
@@ -103,10 +112,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const edge = $("edge-toggle");
   const note = $("control-note");
   let chosen = localStorage.getItem("friday.cursor") || "orange";
-  if (["blue", "cyan", "green", "purple"].includes(chosen)) {
-    chosen = "orange";
-    localStorage.setItem("friday.cursor", chosen);
-  }
 
   function paintChoice() {
     const colour = COLOURS[chosen] || COLOURS.orange;
@@ -131,8 +136,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function apply(saved) {
     if (!saved?.color) return;
-    // Migrate the cloned JARVIS blue/cyan defaults to FRIDAY's orange cursor.
-    chosen = ["blue", "cyan", "green", "purple"].includes(saved.color) ? "orange" : saved.color;
+    chosen = saved.color;
     edge.checked = saved.edge !== false;
     localStorage.setItem("friday.cursor", chosen);
     paintChoice();

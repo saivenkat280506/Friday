@@ -1,10 +1,10 @@
 /**
  * FRIDAY HUD layer: boot sequence, spoken greeting, live vitals, action feed,
  * one-tap protocols and spoken reminders. Voice mode lives in voice.js.
- * Loaded after app.js and talks to it through window.FridayCore.
+ * Loaded after app.js and talks to it through window.JarvisCore.
  */
 document.addEventListener("DOMContentLoaded", () => {
-  const core = window.FridayCore;
+  const core = window.JarvisCore;
   if (!core) return;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -160,7 +160,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  window.FridayHud = { log, title: () => title, musicPlaying: () => musicPlaying };
+  window.JarvisHud = { log, title: () => title, musicPlaying: () => musicPlaying };
 
   runBoot();
 });

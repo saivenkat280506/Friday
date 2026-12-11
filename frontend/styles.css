@@ -97,7 +97,7 @@ button, input {
 }
 
 /* Window Shell filling entire viewport */
-.friday-window {
+.jarvis-window {
   border: none;
   background: var(--accent);
   width: 100%;

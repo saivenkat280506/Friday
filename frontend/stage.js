@@ -1,17 +1,17 @@
 /** The full-screen voice mode: a living orb, live captions and sources. */
 document.addEventListener("DOMContentLoaded", () => {
-  const core = window.FridayCore;
+  const core = window.JarvisCore;
   const $ = (id) => document.getElementById(id);
   const stage = $("stage");
   const orb = $("orb");
   const you = $("stage-you");
-  const reply = $("stage-friday");
+  const reply = $("stage-jarvis");
   const status = $("stage-status");
   const sources = $("stage-sources");
   const micButton = $("stage-mic");
   const stopButton = $("stage-stop");
   const bargeButton = $("stage-barge");
-  const voice = () => window.FridayVoice;
+  const voice = () => window.JarvisVoice;
 
   const COLOURS = {
     off: [36, 90], listening: [36, 94], hearing: [29, 94], thinking: [43, 96], speaking: [50, 94],
@@ -60,14 +60,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  let painted = 0;
   function paint(time) {
     frame = requestAnimationFrame(paint);
     const mode = currentMode();
+    // Full speed only while there is movement to see; a quiet orb is drawn a few times a second.
+    const lively = mode === "speaking" || mode === "thinking" || energy > 0.1 || (voice()?.level() || 0) > 0.02;
+    if (time - painted < (lively ? 30 : 120)) return;
+    painted = time;
     const size = Math.round(orb.clientWidth * (window.devicePixelRatio || 1));
     if (orb.width !== size) orb.width = orb.height = size;
     const g = orb.getContext("2d");
     const [targetHue, saturation] = COLOURS[mode];
-    hue += (targetHue - hue) * 0.22;
+    hue += (targetHue - hue) * 0.08;
     const raw = mode === "speaking" ? core.outputLevel() : voice()?.level() || 0;
     const wobble = mode === "thinking" ? 0.22 : mode === "off" ? 0 : 0.05;
     energy += (Math.max(Math.min(1, raw * 6), wobble) - energy) * 0.18;

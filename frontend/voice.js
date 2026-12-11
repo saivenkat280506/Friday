@@ -7,16 +7,16 @@
  * not its own voice, and either drops the reply or carries on.
  */
 document.addEventListener("DOMContentLoaded", () => {
-  const core = window.FridayCore;
-  const hud = window.FridayHud;
-  const { VoiceDetector, encodeWav, interpret, isEcho, isStopPhrase, isUnfinished, stripInterruption, normalizeFridayAddress, isAddressedToFriday } = window.FridayVAD;
+  const core = window.JarvisCore;
+  const hud = window.JarvisHud;
+  const { VoiceDetector, encodeWav, interpret, isEcho, isStopPhrase, isUnfinished, stripInterruption } = window.JarvisVAD;
   const $ = (id) => document.getElementById(id);
   const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
   const IDLE_TO_HEARING_MS = 10000;
   const ECHO_COOLDOWN_MS = 350;
   const PARTIAL_EVERY_MS = 700;
-  const END_SILENCE_MS = 800;
+  const END_SILENCE_MS = 950;
   // While FRIDAY talks, demand louder and longer sound before treating it as you.
   const QUIET = { minStart: 0.012, startRatio: 3, startFrames: 6 };
   const TALKING_OVER = { minStart: 0.035, startRatio: 4, startFrames: 9 };
@@ -43,7 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
       listening: "LISTENING",
       hearing: "HEARING · SPEAK ANY TIME",
       thinking: "PROCESSING",
-      speaking: bargeIn ? "SPEAKING · SAY FRIDAY TO INTERRUPT" : "SPEAKING",
+      speaking: bargeIn ? "SPEAKING · TALK TO INTERRUPT" : "SPEAKING",
     }[next];
     mode = next;
     const idle = next === "listening" || next === "hearing";
@@ -94,38 +94,31 @@ document.addEventListener("DOMContentLoaded", () => {
   async function handle(current, transcript, talkedOver, moreComing) {
     const spoken = core.spokenText();
     const justSpoke = talkedOver || Date.now() - core.speechEndedAt() < 1500;
-    const heard = normalizeFridayAddress(justSpoke ? stripInterruption(transcript) : transcript);
+    const heard = justSpoke ? stripInterruption(transcript) : transcript;
     // "Stop" must work even when a name is otherwise required.
     const stopping = justSpoke && isStopPhrase(heard) && !spoken.toLowerCase().includes(heard.toLowerCase());
-    const quickApproval = core.needsApproval() && !talkedOver && FridayVAD.quickApprovalAllowed(heard, {
-      kind: core.approvalKind(), askedAt: core.approvalAskedAt(), endedAt: core.approvalEndedAt(),
-      speaking: core.isSpeaking(), now: Date.now(), spoken,
-    });
     const action = interpret(heard, {
       // While music plays, lyrics would otherwise be taken as commands.
-      requireName: (requireName || hud.musicPlaying()) && !quickApproval,
+      requireName: requireName || hud.musicPlaying(),
       expectingCommand: Date.now() < current.expectUntil,
       needsApproval: core.needsApproval(),
+      // Never for words begun while FRIDAY was still working or speaking.
+      readBackHeard: !talkedOver && !core.isSpeaking() && core.readBackHeard(),
       expectingAnswer: core.awaitingAnswer(),
-      quickApproval,
     });
-    const echo = justSpoke && action.type === "command" && !quickApproval && isEcho(transcript, spoken);
-    const unaddressedPlayback = talkedOver && !FridayVAD.addressedOverPlayback(heard, action.type)
-      && !isStopPhrase(heard);
-    if (!stopping && (action.type === "ignore" || echo || unaddressedPlayback)) {
+    const echo = justSpoke && action.type === "command" && isEcho(transcript, spoken);
+    if (!stopping && (action.type === "ignore" || echo)) {
       if (action.type === "ignore" && transcript) hud.log(`IGNORED · ${transcript.slice(0, 40)}`);
       caption("", true);
       if (talkedOver) {
-        // Echo already dropped by the address gate must not count toward closing
-        // the microphone, or "Friday, stop" goes unheard for the rest of the reply.
-        if (!unaddressedPlayback) current.falseAlarms++;
+        current.falseAlarms++;
         // Do not talk over the user if they are already saying something else.
         if (!moreComing()) core.resumeSpeech();
       }
       return;
     }
     current.lastActivity = Date.now();
-    caption(heard, true);
+    caption(transcript, true);
     // A step spoken while another is being carried out waits its turn.
     if (talkedOver && !core.taskRunning() && !core.computerApp()) core.interrupt();
     if (stopping || isStopPhrase(action.text)) {
@@ -137,10 +130,6 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (action.type === "name") {
       core.speak(`Yes, ${hud.title()}?`);
       current.expectUntil = Date.now() + 8000;
-    } else if (action.type === "greeting") {
-      core.say(`Hello, ${hud.title()}. I'm here.`);
-    } else if (action.type === "farewell") {
-      core.say(`Take care, ${hud.title()}. I'll be here when you need me.`);
     } else if (action.type === "sleep") {
       stop();
       core.say(`Voice mode off, ${hud.title()}.`);
@@ -155,36 +144,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function open() {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: { ideal: true }, noiseSuppression: { ideal: true },
-        autoGainControl: { ideal: true }, channelCount: { ideal: 1 },
-      },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
     let context;
     try {
       context = new AudioContext();
       await context.audioWorklet.addModule("vad-worklet.js");
-      const node = new AudioWorkletNode(context, "friday-frames");
+      const node = new AudioWorkletNode(context, "jarvis-frames");
       const mute = context.createGain();
       mute.gain.value = 0;
-      // Filter rumble/hiss and tame loud transients before VAD and Whisper see
-      // the frames; browser noise suppression and echo cancellation stay active.
-      const highPass = context.createBiquadFilter();
-      highPass.type = "highpass";
-      highPass.frequency.value = 85;
-      highPass.Q.value = 0.707;
-      const lowPass = context.createBiquadFilter();
-      lowPass.type = "lowpass";
-      lowPass.frequency.value = 7600;
-      lowPass.Q.value = 0.707;
-      const compressor = context.createDynamicsCompressor();
-      compressor.threshold.value = -30;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 2.5;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.18;
-      context.createMediaStreamSource(stream).connect(highPass).connect(lowPass).connect(compressor)
-        .connect(node).connect(mute).connect(context.destination);
+      context.createMediaStreamSource(stream).connect(node).connect(mute).connect(context.destination);
       // A natural pause should not cut a sentence in two. The early transcription
       // below runs during this wait, so the longer pause costs little time.
       const detector = new VoiceDetector({ endSilenceMs: END_SILENCE_MS });
@@ -233,13 +202,12 @@ document.addEventListener("DOMContentLoaded", () => {
           current.partial = null;
           current.guess = null;
           current.partialAt = now;
-          current.talkedOver = core.isSpeaking();
+          current.talkedOver = core.isBusy();
           detector.o.endSilenceMs = END_SILENCE_MS;
-          // Do not pause TTS on its own acoustic echo. A deliberate command can
-          // still barge in by addressing FRIDAY (or using a stop phrase).
-          if (!current.talkedOver) core.pauseSpeech();
+          core.pauseSpeech();
         }
-        if (detector.speaking && now - current.partialAt >= PARTIAL_EVERY_MS
+        // Standing by, captions are skipped: room noise is not worth transcribing twice.
+        if (detector.speaking && core.state() !== "hearing" && now - current.partialAt >= PARTIAL_EVERY_MS
             && (!current.partial || current.partial.done) && detector.voicedMs > (current.partial?.voiced || 200)) {
           sendPartial();
         }
@@ -372,7 +340,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!session) show("off");
   }
 
-  window.FridayVoice = {
+  window.JarvisVoice = {
     toggle,
     isOn: () => Boolean(session),
     mode: () => mode,

@@ -1,4 +1,4 @@
-/* Friday palette only: keep the cloned JARVIS dashboard layout intact. */
+/* FRIDAY palette only: colour values over the unchanged JARVIS layout. Loaded last. */
 :root {
   color-scheme: dark;
   --background: oklch(11% 0.018 46);
@@ -39,7 +39,7 @@
 body, .desktop {
   background: radial-gradient(ellipse at 48% 0%, oklch(23% 0.055 48 / .42), transparent 62%), var(--background);
 }
-.friday-window {
+.jarvis-window {
   background: radial-gradient(120% 90% at 22% 0%, oklch(20% 0.04 48), var(--background) 62%);
 }
 .instrument-panel, .workspace-panel {

@@ -12,14 +12,14 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Michroma&display=swap">
   
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="friday.css">
+  <link rel="stylesheet" href="jarvis.css">
   <link rel="stylesheet" href="polish.css">
   <link rel="stylesheet" href="hud.css">
   <link rel="stylesheet" href="friday-theme.css">
 </head>
 <body>
   <main class="desktop">
-    <section class="friday-window" aria-label="FRIDAY operational workspace">
+    <section class="jarvis-window" aria-label="FRIDAY operational workspace">
       <!-- Titlebar -->
       <div class="titlebar">
         <div class="window-lights" aria-hidden="true">
@@ -131,7 +131,7 @@
           </div>
         </section>
 
-        <!-- Right Panel: Personal Assistant / Conversation -->
+        <!-- Right Panel: Operational Workspace / Conversation -->
         <section class="workspace-panel" aria-label="Command workspace">
           <!-- Conversation Header with Title & Clear Chat Action -->
           <header class="workspace-header">
@@ -269,21 +269,21 @@
 
   <div id="boot" class="boot" role="status" aria-label="FRIDAY starting">
     <div class="boot-core"></div>
-    <div class="boot-title">Friday</div>
+    <div class="boot-title">FRIDAY</div>
     <ul id="boot-log"></ul>
     <small>Click to skip</small>
   </div>
 
   <section id="stage" class="stage" aria-label="FRIDAY voice mode" hidden>
     <header>
-      <span class="stage-brand">Friday</span>
+      <span class="stage-brand">FRIDAY</span>
       <button id="stage-close" type="button" title="Back to the console (Esc)">CONSOLE ✕</button>
     </header>
     <canvas id="orb" aria-hidden="true"></canvas>
     <div id="stage-state" class="stage-state" role="status">STARTING</div>
     <div class="stage-captions" aria-live="polite">
       <p id="stage-you"></p>
-      <p id="stage-friday"></p>
+      <p id="stage-jarvis"></p>
       <div id="stage-status"></div>
       <div id="stage-sources" class="source-row"></div>
     </div>
@@ -300,7 +300,7 @@
   <script src="vad.js"></script>
   <script src="speech.js"></script>
   <script src="app.js"></script>
-  <script src="friday.js"></script>
+  <script src="jarvis.js"></script>
   <script src="stage.js"></script>
   <script src="voice.js"></script>
   <script src="hud.js"></script>

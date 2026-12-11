@@ -110,37 +110,28 @@
     return view.buffer;
   }
 
+  // Whisper sometimes hears the name as one of these spellings.
   const FRIDAY_ALIASES = new Set(["friday", "freddy", "freddie", "fryday", "frydie", "fridey"]);
+  const GREETING_WORDS = new Set(["hey", "hi", "hello", "okay", "ok"]);
 
-  /** Correct common ASR spellings when they are clearly used to address Friday. */
-  function normalizeFridayAddress(heard) {
-    return String(heard || "").replace(
-      /^(\s*(?:hi|hey|hello|good morning|good afternoon|good evening)\s*[, ]\s*)(freddy|freddie|fryday|frydie|fridey)\b/i,
-      "$1Friday",
-    ).replace(
-      /^(\s*)(freddy|freddie|fryday|frydie|fridey)(?=\s*[,!:])/i,
-      "$1Friday",
-    );
-  }
-
-  /** True only when Friday is explicitly addressed at the start of a phrase. */
-  function isAddressedToFriday(heard) {
-    const text = normalizeFridayAddress(heard);
-    return /^\s*(?:(?:hey|hi|okay|ok)[, ]+)?(?:friday|freddy|freddie|fryday|frydie|fridey)\b/i.test(text);
-  }
-
-  /** Text after the wake word, or null if the phrase did not open with it. */
+  /**
+   * Text after the wake word, or null if the phrase did not open with it.
+   * "Friday" is also a weekday, so the name counts only when it opens the phrase
+   * (after at most a greeting) and is followed by a pause or a request:
+   * "on Friday ..." and "Friday is my day off" are not addressed to Friday.
+   */
   function afterWakeWord(heard) {
     const words = [...heard.matchAll(/[A-Za-z']+/g)];
     for (let start = 0; start < Math.min(3, words.length); start++) {
+      if (start > 0 && !GREETING_WORDS.has(words[start - 1][0].toLowerCase())) break;
       for (const size of [1, 2]) {
         const group = words.slice(start, start + size);
         if (group.length < size) continue;
         const name = group.map((w) => w[0].toLowerCase().replace(/[^a-z]/g, "")).join("");
         const last = group[group.length - 1];
         const rest = heard.slice(last.index + last[0].length);
-        const directAddress = !rest.trim() || /^[,.!?:-]/.test(rest)
-          || /^\s+(?:what|who|when|where|why|how|tell|can|could|would|open|close|turn|play|pause|stop|search|show|check|find|set|remind|scroll|click|type)\b/i.test(rest);
+        const directAddress = !rest.trim() || /^\s*[,.!?:-]/.test(rest)
+          || /^\s+(?:what|who|when|where|why|how|tell|can|could|would|will|please|open|close|turn|play|pause|stop|search|show|check|find|set|remind|scroll|click|type|confirm|cancel|send|yes|no)\b/i.test(rest);
         if (FRIDAY_ALIASES.has(name) && directAddress) {
           return rest.replace(/^[\s,.!?:-]+/, "").trim();
         }
@@ -153,15 +144,9 @@
   const NOISE_TEXT = /^(you|thank you|thanks|thanks for watching|bye|uh+|um+|hm+|mm+|ah|oh|huh|mm+[- ]?hm+|mhm+|uh[- ]huh)?[\s.!?,]*$/i;
   // Anything short that agrees, however it opens: "um yes", "so, go ahead".
   const AGREEMENT = /\b(yes|yeah|yep|sure|ok(?:ay)?|confirm(?:ed)?|proceed|approved?|go ahead|do it|send (?:it|that|this|the message))\b/i;
-  const AFFIRMATIVE = /^(yes|yeah|yep|sure|ok|okay|confirm|confirmed|proceed|approve|approved|go ahead|do it)\b/i;
-  // Approving a message waiting to be sent: "send it", "yes, send the message".
-  // Must match _SEND_YES/_SEND_NO in backend/agent/brain.py: a strict list, nothing in front.
-  const SEND_APPROVAL = /^(?:yes|yeah|yep|sure|ok|okay|confirm(?:ed)?|approved?|go ahead|yes please|(?:(?:yes|yeah|ok|okay)[,.!]? )?(?:please )?send(?: it| that| the message)(?: now| please)?|(?:yes|yeah|ok|okay)[,.!]? (?:go ahead|please|confirm(?:ed)?))[.!]*$/i;
-  const SEND_REFUSAL = /\b(?:no|nope|nah|don'?t|do not|cancel|wait|hold on|stop|never ?mind|not yet|forget)\b/i;
-  const approvalWords = (text) => String(text || "").trim()
-    .replace(/^\s*(?:(?:hey|hi|ok|okay)[\s,]+)?(?:friday|fryday|fridey|frydie)\b[\s,.!:]*|[\s,]+(?:friday|fryday|fridey|frydie)[\s.!]*$/gi, "")
-    .split(/\s+/).join(" ").replace(/^[\s,]+|[\s,]+$/g, "");
-  const QUICK_APPROVAL_MS = 10000;
+  const AFFIRMATIVE = /^(yes|yeah|yep|sure|ok|okay|confirm|confirmed|proceed|approve|approved|go ahead|do it|send (?:it|that|this|the message))\b/i;
+  // For a message read back and waiting, a plain short answer on its own is enough.
+  const PLAIN_SEND = /^(?:yes(?:,? send it)?|send (?:it|that|the message)|go ahead|confirm)[\s.!]*$/i;
   const SLEEP = /^(stop listening|go to sleep|voice mode off|turn off voice mode)[\s.!]*$/i;
 
   // Single words that mean something on their own. Others are usually a stray
@@ -177,15 +162,11 @@
   /**
    * Decide what to do with a transcript.
    * Returns {type: "ignore" | "name" | "sleep" | "confirm-needs-name" | "command", text}.
+   * needsApproval is false, or the kind of approval waiting ("message" or another truthy value).
+   * readBackHeard is true only for words begun after a message's read-back finished playing.
    */
-  function interpret(heard, { requireName = false, expectingCommand = false, needsApproval = false, expectingAnswer = false, quickApproval = false } = {}) {
-    const text = normalizeFridayAddress(heard).trim();
-    if (/^(?:bye|goodbye|see you|take care)[, ]+(?:friday)?[.! ]*$/i.test(text)) {
-      return { type: "farewell", text };
-    }
-    if (/^(?:hi|hey|hello|good morning|good afternoon|good evening)[, ]+friday[.! ]*$/i.test(text)) {
-      return { type: "greeting", text };
-    }
+  function interpret(heard, { requireName = false, expectingCommand = false, needsApproval = false, readBackHeard = false, expectingAnswer = false } = {}) {
+    const text = (heard || "").trim();
     const named = afterWakeWord(text);
     if (named === "") return { type: "name", text: "" };
     if (named === null && NOISE_TEXT.test(text)) return { type: "ignore", text };
@@ -194,16 +175,12 @@
     // A lone unknown word is accepted only as the answer to a question.
     if (named === null && !expectingCommand && !expectingAnswer && isFragment(command)) return { type: "ignore", text };
     if (SLEEP.test(command)) return { type: "sleep", text: command };
-    // Background chatter must never approve a consequential action. The one exception is a
-    // drafted message, answered within moments of Friday asking (see quickApprovalAllowed).
-    const agrees = AFFIRMATIVE.test(command) || SEND_APPROVAL.test(command)
-      || (words(command).length <= 6 && AGREEMENT.test(command));
-    // Declining is always safe: "no, send it" or "wait" withdraws the action.
-    if (needsApproval && SEND_REFUSAL.test(command) && words(command).length <= 8) return { type: "command", text: command };
-    if (needsApproval && named === null && agrees) {
-      if (quickApproval && isSendApproval(command)) return { type: "command", text: command };
-      return { type: "confirm-needs-name", text: command };
-    }
+    // A message FRIDAY has just read back may be sent with a plain "yes" or "send it",
+    // said as the whole reply. Every other approval still needs his name.
+    if (needsApproval === "message" && readBackHeard && named === null && PLAIN_SEND.test(command)) return { type: "command", text: command };
+    // Background chatter must never approve a consequential action.
+    if (needsApproval && named === null && (AFFIRMATIVE.test(command)
+        || (words(command).length <= 6 && AGREEMENT.test(command)))) return { type: "confirm-needs-name", text: command };
     return { type: "command", text: command };
   }
 
@@ -223,24 +200,6 @@
     const saidPairs = new Set(pairs(said));
     const myPairs = pairs(mine);
     return myPairs.filter((p) => saidPairs.has(p)).length / myPairs.length >= 0.5;
-  }
-
-  function isSendApproval(text) {
-    const said = approvalWords(text);
-    return !SEND_REFUSAL.test(said) && SEND_APPROVAL.test(said);
-  }
-
-  /**
-   * Whether a bare "yes" / "send it" may approve without the name: only for a drafted
-   * WhatsApp message, only once Friday has finished asking, only within ten seconds of
-   * that, never while she is speaking, and never when the words are her own echo.
-   */
-  function quickApprovalAllowed(heard, { kind = "", speaking = false, askedAt = 0, endedAt = 0, now = Date.now(), spoken = "" } = {}) {
-    if (kind !== "whatsapp_send" || speaking || !askedAt || !endedAt) return false;
-    if (endedAt < askedAt || now - endedAt > QUICK_APPROVAL_MS || now < endedAt) return false;
-    const text = String(heard || "").trim();
-    if (!isSendApproval(text)) return false;
-    return !isEcho(text, spoken);
   }
 
   const STOP = /^(?:(?:okay|ok|no|hey|please)[\s,.!]+)*(?:(?:stop(?: it| that| talking| scrolling| typing| clicking| there| now| everything)?|cancel(?: it| that)?|halt|quiet|be quiet|shut up|enough|that's enough|wait|hold on|never ?mind)(?:[\s,.!]+|$))+(?:please|friday)?[\s,.!]*$/i;
@@ -278,7 +237,7 @@
         while ((found = match.exec(this.buffer))) {
           const end = found.index + found[0].length;
           const head = this.buffer.slice(0, end);
-          if (head.trim().length >= 8 && !/\b(?:Mr|Mrs|Ms|Dr|St|Prof|[A-Z])\.\s+$/.test(head)) { cut = end; break; }
+          if (head.trim().length >= 8 && !/\b(?:Mr|Mrs|Ms|Dr|St|Prof|Rs|vs|e\.g|i\.e|[A-Z])\.\s+$/.test(head)) { cut = end; break; }
         }
         // The very first clause may go out at a comma to cut the waiting time.
         if (cut < 0 && this.first && this.buffer.length > 70) {
@@ -304,18 +263,7 @@
     }
   }
 
-  /**
-   * Whether a phrase heard over FRIDAY's own playback is meant for her. Echo of
-   * her reply is ignored; a bare "Friday", "Hey Friday", or the name within the
-   * first few words ("Hold on Friday, ...") still interrupts.
-   */
-  function addressedOverPlayback(heard, actionType) {
-    if (actionType === "name") return true;
-    if (actionType === "greeting" && isAddressedToFriday(heard)) return true;
-    return afterWakeWord(normalizeFridayAddress(heard)) !== null;
-  }
-
-  const api = { quickApprovalAllowed, isSendApproval, VoiceDetector, encodeWav, afterWakeWord, normalizeFridayAddress, isAddressedToFriday, addressedOverPlayback, interpret, rms, isEcho, isStopPhrase, isUnfinished, stripInterruption, isResume, SentenceChunker };
+  const api = { VoiceDetector, encodeWav, afterWakeWord, interpret, rms, isEcho, isStopPhrase, isUnfinished, stripInterruption, isResume, SentenceChunker };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else root.FridayVAD = api;
+  else root.JarvisVAD = api;
 })(this);

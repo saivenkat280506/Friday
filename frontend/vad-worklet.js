@@ -20,4 +20,4 @@ class FrameProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("friday-frames", FrameProcessor);
+registerProcessor("jarvis-frames", FrameProcessor);

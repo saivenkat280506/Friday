@@ -77,7 +77,7 @@ body[data-voice="listening"] .voice-orb { animation: voice-breathe 1s ease-in-ou
 .stage-captions { flex: 1; min-height: 0; width: min(760px, 100%); display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 14px; text-align: center; overflow: hidden; }
 #stage-you { color: var(--muted-foreground); font-size: 15px; min-height: 22px; }
 #stage-you.partial { opacity: 0.65; font-style: italic; }
-#stage-friday { font-size: 20px; line-height: 1.45; max-height: 116px; overflow-y: auto; scrollbar-width: none; }
+#stage-jarvis { font-size: 20px; line-height: 1.45; max-height: 116px; overflow-y: auto; scrollbar-width: none; }
 #stage-status { font: 11px var(--font-mono); color: var(--instrument-cyan); max-width: 100%; }
 .stage .source-row { justify-content: center; }
 .stage .source-chip { padding: 4px 10px; }

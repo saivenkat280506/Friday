@@ -24,7 +24,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); o
 
 /* The window already has a native title bar, so the drawn copy is not shown. */
 .titlebar { display: none; }
-.friday-window { background: radial-gradient(120% 90% at 22% 0%, oklch(18% 0.035 228), var(--background) 62%); }
+.jarvis-window { background: radial-gradient(120% 90% at 22% 0%, oklch(18% 0.035 228), var(--background) 62%); }
 .workspace-grid { height: 100%; gap: 10px; padding: 10px; }
 
 .instrument-panel, .workspace-panel {
@@ -146,7 +146,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); o
 .stage-state { padding: 6px 16px 6px 20px; border: 1px solid color-mix(in oklab, var(--voice-color) 32%, transparent); border-radius: 999px; background: color-mix(in oklab, var(--voice-color) 8%, transparent); font-size: 10px; position: relative; }
 .stage-captions { flex: 0 1 auto; min-height: 150px; margin-top: 22px; gap: 10px; }
 #stage-you { font-size: 14px; }
-#stage-friday { font-size: 21px; font-weight: 400; line-height: 1.5; text-wrap: balance; }
+#stage-jarvis { font-size: 21px; font-weight: 400; line-height: 1.5; text-wrap: balance; }
 .stage button { border-color: var(--hairline); background: var(--glass); padding: 10px 18px; transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease); }
 .stage button:hover:not(:disabled) { background: var(--glass-hover); border-color: var(--hairline-strong); }
 .stage footer { margin-top: auto; padding: 8px; border: 1px solid var(--hairline); border-radius: 999px; background: oklch(8% 0.015 232 / 0.55); }
