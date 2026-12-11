@@ -13,6 +13,6 @@
   <key>NSDownloadsFolderUsageDescription</key>
   <string>FRIDAY lists, finds and creates files in your Downloads folder when you ask.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>FRIDAY controls apps such as Notes and Spotify only when you ask it to.</string>
+  <string>FRIDAY controls apps such as Notes, Spotify and Calendar only when you ask it to.</string>
 </dict>
 </plist>
