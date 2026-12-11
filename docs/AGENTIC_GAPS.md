@@ -9,7 +9,7 @@ Do not rebuild FRIDAY on LangChain. Fill specific gaps, in this order:
 
 1. ~~Upgrade the LangGraph packages.~~ **Done on 28 November 2026** (see section 1).
 2. **Add local embeddings with `sqlite-vec`.** One addition helps routing, memory, documents and tool choice.
-3. **Add a semantic turn-detection model** (Smart Turn) so she knows when you have finished speaking.
+3. **Add a semantic turn-detection model** (Smart Turn) so he knows when you have finished speaking.
 4. **Add tracing and a test set for understanding**, so accuracy is measured rather than guessed.
 5. Later: **MCP** for new integrations, and **LangGraph** for longer multi-step tasks.
 
@@ -105,7 +105,7 @@ Hindi, 16 kHz input up to 8 seconds, designed to run after a VAD. It slots in wh
 timer is today. [Pipecat](https://docs.pipecat.ai/api-reference/server/utilities/turn-management/user-turn-strategies)
 and LiveKit offer whole voice pipelines, but adopting one means rewriting the voice loop.
 
-Separately, interruption relies on the browser's echo cancellation plus a text check for her own
+Separately, interruption relies on the browser's echo cancellation plus a text check for his own
 words. That has only been tested with simulated audio, and no agent framework solves it.
 
 ### 6. Tracing and evaluation
