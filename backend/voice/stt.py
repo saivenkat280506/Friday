@@ -442,16 +442,14 @@ class SpeechToTextEngine:
         try:
             # Vocabulary hint: improves names such as "Friday" without forcing them.
             hint = {"initial_prompt": self.initial_prompt} if getattr(self, "initial_prompt", None) else {}
-            # Greedy decoding was fast but often clipped multiword names and
-            # titles. Keep live captions quick and search wider for final text.
-            beam_size = 2 if self.model_name == settings.stt_model_name else 3
             segments, info = self.model.transcribe(
                 audio,
                 **hint,
                 language="en",
-                beam_size=beam_size,
-                temperature=0.0,
-                condition_on_previous_text=False,
+                # Measured on spoken commands: better with names and noise than
+                # greedy decoding. Timestamps are only needed past one 30 s window.
+                beam_size=3,
+                without_timestamps=len(audio) <= 30 * 16000,
                 vad_filter=True,
                 vad_parameters=dict(min_silence_duration_ms=500),
             )

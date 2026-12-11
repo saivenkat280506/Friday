@@ -14,7 +14,6 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -23,227 +22,9 @@ import soundfile as sf
 import torch
 
 from config.settings import settings
+from voice.speech_text import spoken_forms, strip_markup, say_numbers
 
 logger = logging.getLogger(__name__)
-
-
-_MONTHS = {
-    "january": 1, "february": 2, "march": 3, "april": 4,
-    "may": 5, "june": 6, "july": 7, "august": 8,
-    "september": 9, "october": 10, "november": 11, "december": 12,
-}
-_SMALL_NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven",
-                  "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
-                  "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
-_TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
-_ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth",
-             6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth", 10: "tenth",
-             11: "eleventh", 12: "twelfth", 13: "thirteenth", 14: "fourteenth",
-             15: "fifteenth", 16: "sixteenth", 17: "seventeenth", 18: "eighteenth",
-             19: "nineteenth", 20: "twentieth", 21: "twenty-first", 22: "twenty-second",
-             23: "twenty-third", 24: "twenty-fourth", 25: "twenty-fifth",
-             26: "twenty-sixth", 27: "twenty-seventh", 28: "twenty-eighth",
-             29: "twenty-ninth", 30: "thirtieth", 31: "thirty-first"}
-
-
-def _number_words(number: int) -> str:
-    if number < 20:
-        return _SMALL_NUMBERS[number]
-    if number < 100:
-        return _TENS[number // 10] + (f"-{_SMALL_NUMBERS[number % 10]}" if number % 10 else "")
-    if number < 1000:
-        remainder = number % 100
-        return _SMALL_NUMBERS[number // 100] + " hundred" + (f" {_number_words(remainder)}" if remainder else "")
-    for size, name in ((10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, "thousand")):
-        if number >= size:
-            if number >= size * 1000:
-                break
-            remainder = number % size
-            return f"{_number_words(number // size)} {name}" + (f" {_number_words(remainder)}" if remainder else "")
-    return " ".join(_SMALL_NUMBERS[int(digit)] for digit in str(number))
-
-
-def _ordinal_words(number: int) -> str:
-    if number in _ORDINALS:
-        return _ORDINALS[number]
-    words = _number_words(number)
-    head, last = re.match(r"(.*[ -])?([a-z]+)$", words).groups()
-    small = {_number_words(n): _ORDINALS[n] for n in range(1, 20)}
-    last = small.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
-    return (head or "") + last
-
-
-def _year_words(year: int) -> str:
-    if 2000 <= year <= 2099:
-        tail = year % 100
-        if tail == 0:
-            return "two thousand"
-        if tail < 10:
-            return f"twenty oh {_SMALL_NUMBERS[tail]}"
-        return f"twenty {_number_words(tail)}"
-    if 1900 <= year <= 1999:
-        tail = year % 100
-        if 0 < tail < 10:
-            return f"nineteen oh {_SMALL_NUMBERS[tail]}"
-        return "nineteen hundred" if tail == 0 else f"nineteen {_number_words(tail)}"
-    return _number_words(year)
-
-
-_CURRENCIES = {"$": ("dollar", "cent"), "₹": ("rupee", "paisa"), "€": ("euro", "cent"), "£": ("pound", "penny")}
-_PLURALS = {"paisa": "paise", "penny": "pence"}
-_UNITS = {
-    "°C": "degrees Celsius", "°F": "degrees Fahrenheit", "°": "degrees", "%": "percent",
-    "KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes",
-    "GHz": "gigahertz", "MHz": "megahertz", "km/h": "kilometres per hour", "mph": "miles per hour",
-    "km": "kilometres", "cm": "centimetres", "mm": "millimetres", "kg": "kilograms", "ms": "milliseconds",
-}
-_INTEGER = r"(?:\d{1,3}(?:,\d{2,3})+|\d+)(?!\d)"
-
-
-def _decimal_words(value: str) -> str:
-    """Words for "1,250.75" or "007"; long or zero-led runs are read digit by digit."""
-    whole, *fractions = value.split(".")
-    digits = whole.replace(",", "")
-    if len(digits) > 15 or (len(digits) > 1 and digits[0] == "0") or (len(digits) >= 10 and "," not in whole):
-        words = " ".join(_SMALL_NUMBERS[int(d)] for d in digits)
-    else:
-        words = _number_words(int(digits))
-    if len(fractions) == 1:
-        words += " point " + " ".join(_SMALL_NUMBERS[int(d)] for d in fractions[0])
-    else:  # version numbers and addresses
-        words += "".join(" point " + _number_words(int(part)) for part in fractions)
-    return words
-
-
-def _expand_numbers(text: str) -> str:
-    """Spell out amounts, measurements and plain numbers."""
-    def money(match: re.Match[str]) -> str:
-        unit, minor = _CURRENCIES[match[1]]
-        amount, scale = match[2], match[3]
-        if scale:
-            return f"{_decimal_words(amount)} {scale} {unit}s"
-        whole, _, cents = amount.partition(".")
-        if len(cents) not in (0, 2):
-            return f"{_decimal_words(amount)} {unit}s"
-        def count(number: str, name: str) -> str:
-            plural = _PLURALS.get(name, name + "s")
-            return f"{_decimal_words(number)} {name if number == '1' else plural}"
-        result = count(whole, unit)
-        if cents and int(cents):
-            result += " and " + count(str(int(cents)), minor)
-        return result
-
-    text = re.sub(rf"([$₹€£])\s?({_INTEGER}(?:\.\d+)?)(?:\s(thousand|lakh|crore|million|billion|trillion)\b)?",
-                  money, text)
-
-    # Clock times without AM or PM.
-    text = re.sub(r"(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])",
-                  lambda m: _number_words(int(m[1])) + " " + (
-                      "o'clock" if m[2] == "00" else
-                      f"oh {_SMALL_NUMBERS[int(m[2])]}" if m[2][0] == "0" else _number_words(int(m[2]))), text)
-
-    # A dash between two short numbers is a range; a leading one is a minus sign.
-    text = re.sub(r"(?<![\d-])(\d{1,3})\s?[–-]\s?(?=\d{1,3}(?![\d-]))", r"\1 to ", text)
-    text = re.sub(r"(?<![\w.])[-−](?=\d)", "minus ", text)
-
-    text = re.sub(r"(?<![A-Za-z\d])(\d+)(?:st|nd|rd|th)\b", lambda m: _ordinal_words(int(m[1])), text)
-
-    units = "|".join(re.escape(u) for u in sorted(_UNITS, key=len, reverse=True))
-
-    def measure(match: re.Match[str]) -> str:
-        name = _UNITS[match[2]]
-        if match[1] == "1":
-            name = re.sub(r"^(\w+?)s\b", r"\1", name)
-        return f"{_decimal_words(match[1])} {name}"
-
-    text = re.sub(rf"(?<![\d.,])({_INTEGER}(?:\.\d+)?)\s?({units})(?![A-Za-z])", measure, text)
-
-    # A bare four-digit number in this range is almost always a year.
-    text = re.sub(r"(?<![\w.,])(19\d\d|20\d\d)(?![\w]|[.,]\d)", lambda m: _year_words(int(m[1])), text)
-
-    def plain(match: re.Match[str]) -> str:
-        words = _decimal_words(match[0])
-        following = match.string[match.end():match.end() + 1]
-        return words + (" " if following.isalpha() else "")
-
-    # Digits glued to the end of a name ("MP3") are left for the voice to read.
-    return re.sub(rf"(?<![A-Za-z\d]){_INTEGER}(?:\.\d+)*", plain, text)
-
-
-def prepare_pronunciation(text: str) -> str:
-    """Expand dates, times, numbers and the name FRIDAY for clearer spoken output."""
-    if not text:
-        return ""
-
-    # Convert numeric ISO dates and written month dates without changing chat text.
-    def iso_date(match: re.Match[str]) -> str:
-        try:
-            parsed = date(int(match[1]), int(match[2]), int(match[3]))
-        except ValueError:
-            return match[0]
-        day = _ordinal_words(parsed.day)
-        return f"{parsed.strftime('%B')} {day}, {_year_words(parsed.year)}"
-
-    text = re.sub(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", iso_date, text)
-
-    month_names = "|".join(sorted(_MONTHS, key=len, reverse=True))
-    short_months = {name[:3]: name for name in _MONTHS}
-    month_pattern = re.compile(
-        rf"\b(?P<month>{month_names}|{'|'.join(short_months)})\s+"
-        rf"(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
-        rf"(?:,?\s+(?P<year>\d{{4}}))?\b", re.IGNORECASE)
-
-    def written_date(match: re.Match[str]) -> str:
-        month = match.group("month").lower()
-        month = short_months.get(month, month)
-        day_number = int(match.group("day"))
-        if month not in _MONTHS or not 1 <= day_number <= 31:
-            return match[0]
-        day = _ordinal_words(day_number)
-        year = match.group("year")
-        return f"{month.title()} {day}" + (f", {_year_words(int(year))}" if year else "")
-
-    text = month_pattern.sub(written_date, text)
-
-    def spoken_time(match: re.Match[str]) -> str:
-        hour, minute = int(match[1]), int(match[2])
-        second, meridiem, zone = match[3], (match[4] or "").lower().replace(".", ""), (match[5] or "").upper()
-        if hour > 23:
-            return match[0]
-        if not meridiem and not zone and hour < 13:
-            # Leave unmarked values such as durations or ratios alone.
-            return match[0]
-        if not meridiem and hour >= 13:
-            meridiem = "pm"
-        if not meridiem and zone in {"UTC", "GMT"}:
-            meridiem = ""
-        hour12 = hour % 12 or 12
-        result = _number_words(hour12)
-        if minute == 0:
-            result += " o'clock"
-        elif minute < 10:
-            result += " oh " + _SMALL_NUMBERS[minute]
-        else:
-            result += " " + _number_words(minute)
-        if second is not None:
-            result += " and " + _number_words(int(second)) + " seconds"
-        if meridiem:
-            result += " " + ("A M" if meridiem == "am" else "P M")
-        if zone == "IST":
-            result += " Indian Standard Time"
-        elif zone in {"UTC", "GMT"}:
-            result += " " + " ".join(zone)
-        return result
-
-    text = re.sub(
-        r"(?<!\d)(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*"
-        r"(A\.?M\.?|P\.?M\.?)?(?:\s+(IST|UTC|GMT))?(?!\d)",
-        spoken_time, text, flags=re.IGNORECASE)
-
-    text = _expand_numbers(text)
-
-    # Say the assistant's name as a word, never as letters.
-    return re.sub(r"\bF\.R\.I\.D\.A\.Y\b(?:\.(?=\s+[a-z]))?|\bFRIDAY\b", "Friday", text)
 
 
 @dataclass
@@ -317,6 +98,34 @@ def sanitize_text_for_speech(raw_text: str) -> str:
 
 
 
+def voice_text(raw_text: str) -> str:
+    """What the voice is actually given: prepared text with its numbers in words."""
+    return say_numbers(prepare_for_speech(raw_text))
+
+
+def prepare_for_speech(raw_text: str) -> str:
+    """The exact words handed to the voice. Safe to apply twice."""
+    return _say_name(spoken_forms(sanitize_text_for_speech(strip_markup(raw_text or ""))))
+
+
+def _say_name(text: str) -> str:
+    """Say the assistant's name as the word "Friday", never letter by letter.
+
+    The weekday is already written "Friday", so it is left exactly as it is.
+    """
+    return re.sub(r"\bF\.R\.I\.D\.A\.Y\b(?:\.(?=\s+[a-z]))?|\bFRIDAY\b", "Friday", text)
+
+
+def limit_peaks(samples: np.ndarray, knee: float = 0.9) -> np.ndarray:
+    """Ease peaks above the knee towards full scale instead of clipping them.
+
+    Works sample by sample, so streamed chunks join without a step in volume.
+    """
+    size = np.abs(samples)
+    eased = knee + (1 - knee) * np.tanh((size - knee) / (1 - knee))
+    return np.where(size > knee, np.sign(samples) * eased, samples).astype(np.float32)
+
+
 class TextToSpeechEngine:
     """Local Text-to-Speech Engine backed by Pocket TTS."""
 
@@ -378,7 +187,7 @@ class TextToSpeechEngine:
         Returns:
             tuple[np.ndarray, int, float]: (audio_samples, sample_rate, latency_sec)
         """
-        clean_text = prepare_pronunciation(sanitize_text_for_speech(text))
+        clean_text = voice_text(text)
         if not clean_text:
             return np.zeros(0, dtype=np.float32), self.sample_rate, 0.0
 
@@ -400,13 +209,13 @@ class TextToSpeechEngine:
             )
 
         latency_sec = time.perf_counter() - t0
-        audio_np = audio_tensor.detach().cpu().numpy().astype(np.float32)
+        audio_np = limit_peaks(audio_tensor.detach().cpu().numpy())
         sr = getattr(self._model, "sample_rate", self.sample_rate)
         return audio_np, sr, latency_sec
 
     def stream_pcm(self, text: str, stop: threading.Event) -> Iterator[bytes]:
         """Yield 16-bit mono audio as it is generated; set stop to cancel."""
-        clean_text = prepare_pronunciation(sanitize_text_for_speech(text))
+        clean_text = voice_text(text)
         if not clean_text:
             return
         with self._lock:
@@ -415,7 +224,7 @@ class TextToSpeechEngine:
                                                      copy_state=True, stop=stop):
                 if stop.is_set():
                     continue  # drain so the generator's worker threads finish cleanly
-                samples = np.clip(chunk.detach().cpu().numpy(), -1.0, 1.0)
+                samples = limit_peaks(chunk.detach().cpu().numpy())
                 yield (samples * 32767).astype("<i2").tobytes()
 
     def speak(self, text: str) -> TTSResult:
@@ -427,7 +236,7 @@ class TextToSpeechEngine:
         Returns:
             TTSResult: Details on synthesis latency, audio duration, and playback status.
         """
-        clean_text = sanitize_text_for_speech(text)
+        clean_text = voice_text(text)
         if not clean_text:
             return TTSResult(
                 text=text,
@@ -437,7 +246,7 @@ class TextToSpeechEngine:
             )
 
         try:
-            audio_np, sr, latency_sec = self.synthesize(clean_text)
+            audio_np, sr, latency_sec = self.synthesize(text)
             if len(audio_np) == 0:
                 return TTSResult(
                     text=clean_text,
