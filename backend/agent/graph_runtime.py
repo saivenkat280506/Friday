@@ -84,7 +84,7 @@ class LangGraphAgentRuntime:
     """
 
     DEFAULT_SYSTEM_PROMPT = (
-        "You are Friday, a secure, fully local AI voice assistant. "
+        "You are FRIDAY, a secure, fully local AI voice assistant. "
         "Keep internal thinking minimal and brief (under 20 words). "
         "Provide a direct, natural spoken response in one concise sentence. "
         "Never recite raw identifiers, technical codes, UTC offsets, Markdown formatting, or JSON. "

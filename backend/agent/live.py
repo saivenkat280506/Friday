@@ -2,7 +2,7 @@
 
 "Open Google", "type Figma", "open the Figma website", "scroll slowly to the
 end", "close Figma" arrive one at a time. While the mode is on, FRIDAY remembers
-which app she is working in, so no step has to name it. It starts by itself when
+which app he is working in, so no step has to name it. It starts by itself when
 a website is opened or the screen is used, and ends on "that's all" or after a
 few quiet minutes. Nothing here uses the model, so each step is immediate.
 """
@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 from agent import router
 from agent.file_intents import file_intent
 from agent.screen_intents import screen_intent
+from agent.search_intents import explicit_local
 from tools import hands
 
 Action = Dict[str, Any]
@@ -190,7 +191,7 @@ def _one(text: str, session: Session, match_app: MatchApp) -> Optional[Action]:
         if found := re.fullmatch(r"(?:search(?: google| the web)?(?: for| about)?|google|look up) (.+)", t):
             query = original[found.start(1):]
             # Files on this Mac and YouTube have their own handling.
-            if file_intent(original) or re.search(r"\bon youtube$|^youtube\b", query, re.I):
+            if file_intent(original) or explicit_local(original) or re.search(r"\bon youtube$|^youtube\b", query, re.I):
                 return None
             return {"do": "search", "query": query}
         if found := re.fullmatch(r"(?:close|shut) (?:the |my )?(.+?)(?P<tab> (?:tab|website|site|page))?", t):

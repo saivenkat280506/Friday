@@ -6,7 +6,7 @@ A request is only claimed here when it clearly concerns the user's own files;
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 Call = Dict[str, Any]
 
@@ -205,12 +205,62 @@ def _follow_up(t: str, after_listing: bool) -> Optional[Call]:
     return None
 
 
-def file_intent(text: str, after_listing: bool = False) -> Optional[Call]:
+HELLO_NOTE = ("iam friday, a virtual artificial intelligence system designed to perform variety of tasks and "
+              "searching, computer use and send whatsapp message on your behalf, have a good day")
+
+_OPEN_FIRST = re.compile(r"^open (?:up )?(?:the )?(?:notes|finder)(?: app)?,? (?:and |then )+", re.I)
+_SHOW_AFTER = re.compile(r",? (?:and |then )+(?:show|open|display)(?: me)?(?: it| that| the (?:note|folder))?"
+                         r"(?: in finder| on (?:the )?screen)?$", re.I)
+_NOTE = re.compile(r"^(?:create|make|write|add|take|open)(?: me)?(?: a| an| one| the)?(?: new)? "
+                   r"(?P<hello>hello(?: viewers?)? )?note\b(?! down)(?P<rest>.*)$", re.I)
+
+
+def _note(original: str) -> Optional[Call]:
+    """A new Apple note. "Hello note" has fixed words; text to be composed is left to the model."""
+    found = _NOTE.match(original)
+    if not found:
+        return None
+    rest = found.group("rest").strip(" ,:")
+    rest = re.sub(r"^(?:in|on) (?:the )?notes(?: app)?\b[ ,:]*", "", rest, flags=re.I)
+    if found.group("hello") and not rest:
+        return _call("create_note", text=HELLO_NOTE)
+    if re.fullmatch(r"(?:called |named |titled |saying |that says )?hello(?: viewers?| note)?", rest, re.I):
+        return _call("create_note", text=HELLO_NOTE)
+    if not rest:
+        return _call("create_note", text="New note")
+    said = re.match(r"^(?:saying|that says|which says|with(?: the)?(?: text| words)?|called|named|titled|to|that) (.+)$",
+                    rest, re.I)
+    if not said or re.match(r"(?:a|an|some) ", said.group(1), re.I):
+        return None
+    return _call("create_note", text=said.group(1).strip(" \"'“”"))
+
+
+def file_intent(text: str, after_listing: bool = False,
+                match_app: Optional[Callable[[str], Optional[str]]] = None) -> Optional[Call]:
     """The file action a request clearly asks for, or None."""
     original = " ".join(text.split()).rstrip(".!? ")
+    original = _SHOW_AFTER.sub("", _OPEN_FIRST.sub("", original))
+    if note := _note(original):
+        return note
     t = original.lower()
     if follow := _follow_up(t, after_listing):
         return follow
+    # "Find and open my resume", "locate the budget sheet and open it": the newest match is opened.
+    # Matched on the full wording: _SHOW_AFTER above has already stripped a trailing "and open it".
+    full = " ".join(text.split()).rstrip(".!? ").lower()
+    both = (re.fullmatch(r"(?:find|search for|look for|locate|get) and open (?:up )?(?P<name>.+)", full)
+            or re.fullmatch(r"(?:find|search for|look for|locate) (?P<name>.+?) and open (?:it|that|that one)(?: up)?", full))
+    if both and match_app:
+        from agent.search_intents import exact_app  # imported here: that module imports this one
+
+        spoken = re.sub(r"^the | (?:app|application)$", "", both.group("name").strip())
+        if app := exact_app(spoken, match_app):
+            return _call("open_application", name=app)
+    if both and not re.search(r"\b(?:app|application|website|site|contact)$", both.group("name")):
+        name = re.sub(r"^(?:my|the|a|an) |\s*\b(?:file|document|pdf)$", "", both.group("name").strip()).strip()
+        name, folder = _take_folder(name)
+        if name:
+            return _call("open_file", query=_original(original, name), folder=folder)
     if compose_request(original):
         return None
     if created := _creation(t, original):

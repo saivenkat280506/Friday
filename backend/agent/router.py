@@ -18,6 +18,8 @@ from urllib.parse import quote_plus
 
 from agent.file_intents import compose_request, file_intent  # noqa: F401 (used by brain)
 from agent.screen_intents import operate_request, screen_intent
+from agent.search_intents import search_intent
+from storage import memory
 
 
 @dataclass
@@ -175,7 +177,9 @@ _LEADING_FILLER = re.compile(
     r"^(?:(?:um+|uh+|er+|hmm+|so|okay|ok|hey|well|actually|either|please|kindly)[\s,]+)+", re.I)
 _POLITE = re.compile(
     r"^(?:(?:can|could|would|will) you (?:please |just )?|(?:i (?:want|need)|i(?: would|'d) like) you to |"
-    r"go ahead and |just )+", re.I)
+    r"go ahead and |just |"
+    r"you (?:can|could|may|should) (?:just |now |please )?(?=(?:send|share|give|introduce|message|text|open|"
+    r"close|search|find|play|create|type|click)\b))+", re.I)
 # Sentences that only set the stage: "Okay, leave that. ..." or "Nice. ..."
 _PREFACE = re.compile(
     r"^(?:(?:okay|ok|alright|all right|fine|good|great|nice|cool|anyway|anyways|now|so|well|no|actually|wait|"
@@ -188,10 +192,11 @@ _BRIDGE = re.compile(
     re.I)
 # The assistant is FRIDAY; Whisper sometimes hears the name as one of these.
 _NAME = r"(?:friday|fryday|fridey|frydie)"
-# Addressing Friday by name changes nothing about the request.
+# Addressing Friday by name changes nothing about the request. Without a comma,
+# "Friday is/are ..." is about the weekday, so those words do not mark the name.
 _VOCATIVE_START = re.compile(
     rf"^(?:(?:hey|hi|okay|ok|hello)[\s,]+)?{_NAME}\b(?:\s*[,.!:]+\s*|\s+(?=(?:can|could|would|will|please|what|who|how|"
-    r"when|where|open|close|tell|set|play|search|find|create|make|show|check|remind|turn|stop|is|are|do|"
+    r"when|where|open|close|tell|set|play|search|find|create|make|show|check|remind|turn|stop|do|"
     r"confirm|cancel|proceed|approve)\b))(?=\S)", re.I)
 _DICTATION = re.compile(r"\b(?:type|write|saying|says|message|send|called|named|search)\b", re.I)
 _VOCATIVE_END = re.compile(
@@ -210,7 +215,7 @@ _WANTING = re.compile(
 
 
 def clean_request(text: str) -> str:
-    """Drop stage-setting, hesitations, Friday's name and politeness, keeping the request."""
+    """Drop stage-setting, hesitations, her name and politeness, keeping the request."""
     cleaned = " ".join(text.split())
     for _ in range(3):
         before = cleaned
@@ -280,6 +285,8 @@ def _single_intent(text: str, apps: List[str], protocols: List[str]) -> Optional
                     r"(?: for me| to me| please)*|repeat(?: yourself| that| what you said)?(?: please| again)?|"
                     r"(?:say|come) again|pardon(?: me)?|what did you (?:just )?say|speak(?: it)? out(?: loud)?(?: for me)?", t):
         return _call("repeat_last")
+    if re.fullmatch(r"(?:please )?tell me about yourself(?: please)?", t):
+        return _call("introduce_self")
     if re.fullmatch(r"(?:tell(?: me)?(?: a| an| another| one more| some)? jokes?|(?:a|another|one more) joke|"
                     r"(?:tell me )?something funny|make me laugh|joke)(?: please)?", t):
         return _call("tell_joke")
@@ -288,8 +295,21 @@ def _single_intent(text: str, apps: List[str], protocols: List[str]) -> Optional
                     r"(?:list|show)(?: me)?(?: all)?(?: my| the)? installed (?:apps|applications)", t):
         return _call("list_installed_apps")
     if re.fullmatch(r"(?:(?:what(?:'s| is)|how much is|check) (?:my |the )?battery(?: level| percentage)?"
-                    r"|how much battery(?: do i have| is left)?|system status)", t):
+                    r"|how much battery(?: do i have| is left)?|system status)", t) or re.fullmatch(
+            r"(?:(?:just )?(?:tell me |show me |give me |check |what(?:'s| is| are) ))?(?:(?:the|my) )?"
+            r"(?:current )?(?:system|mac|computer|laptop)(?:'s)? (?:status|stats|health|vitals)(?: report)?", t):
         return _call("get_system_status")
+    # A report is read from this Mac, never left to the model, which can invent one.
+    if re.fullmatch(
+            r"(?:(?:just )?(?:tell me |show me |give me |read (?:me )?|what(?:'s| is) ))?(?:(?:a|the|my|today's) )?"
+            r"(?:(?:daily|morning) briefing|briefing|status report)(?: (?:of|on|for) (?:this|the|my) (?:system|mac|computer|laptop))?"
+            r"(?: please)?", t):
+        return _call("daily_briefing")
+    # Readings from this Mac are never searched for.
+    if re.fullmatch(r"(?:(?:just )?(?:tell me |show me |give me |check |what(?:'s| is) ))?(?:(?:the|my) )?"
+                    r"(?:current )?(?:(?:cpu|processor|mac|laptop|computer|system) temp(?:erature)?"
+                    r"|temp(?:erature)? of (?:the |my )?(?:cpu|processor|mac|laptop|computer))(?: now)?", t):
+        return _call("cpu_temperature")
     m = re.fullmatch(r"(?:set |change |turn )?(?:the )?volume (?:to |at )?([a-z]+|\d{1,3})(?: ?%| percent)?", t)
     if m and (level := _number(m.group(1))) is not None and level <= 100:
         return _call("set_volume", level=level)
@@ -346,9 +366,18 @@ def _single_intent(text: str, apps: List[str], protocols: List[str]) -> Optional
             what = original.group(0) if original else m.group("what")
             return _call("create_reminder", text=what[0].upper() + what[1:],
                          due_time=f"in {number} {m.group('when').split()[2]}")
-    m = re.fullmatch(r"remember (?:that )?((?:i |i'm |my ).{3,180})", t)
+    m = re.fullmatch(r"(?:remember|note|keep in mind|don'?t forget)(?: this)?(?: that|\s*:)? "
+                     r"((?:i |i'm |my |[a-z][\w'-]*(?: [a-z][\w'-]*)? is my |"
+                     r"[a-z][\w]*(?: [a-z][\w]*)?'s ).{3,180})", t)
     if m:
         return _call("remember", fact=text.strip().rstrip(".!?")[-len(m.group(1)):])
+    # Plain statements about who you are, or who someone is to you, are worth keeping unasked.
+    stated = text.strip().rstrip(".!")
+    hedged = re.search(r"\b(?:not|never|but|if|maybe|right|was|fear|hope)\b", stated, re.I)
+    if not stated.endswith("?") and not hedged and (re.fullmatch(r"(?:my name is|i live in|i moved to|i work (?:at|for)) (?!not\b)[^,?]{2,60}",
+                                                  stated, re.I)
+                                     or (len(stated.split()) <= 8 and memory.person(stated))):
+        return _call("remember", fact=stated)
     m = re.fullmatch(r"(open(?: up)?|launch|start(?: up)?|switch (?:over )?to|fire up|bring up|pull up|go to|"
                      r"take me to|quit|close|exit|shut down|shut) (.+)", t)
     if m:
@@ -384,42 +413,18 @@ _NOT_NAMES = {"me", "us", "it", "this", "that", "these", "a", "an", "the", "my",
 _HOMOPHONES = {"high": "Hi", "hye": "Hi", "hai": "Hi"}
 
 
-# A body naming something to be written ("your introduction", "a thank-you note"),
-# as opposed to the words themselves ("hi", "I am running late").
-_TO_WRITE = re.compile(
-    r"^(?:your|my|our|a|an|some|the|his|her|their)\s+(?:[\w'-]+\s+){0,4}?(?:introduction|intro|note|message|"
-    r"wish(?:es)?|greetings?|summary|thanks|thank[- ]you(?: note| message)?|apology|invitation|invite|reminder|"
-    r"update|poem|joke|quote|bio|details|congratulations|condolences|regards|letter|reply|response|excuse|"
-    r"apology|story|plan|request|proposal|feedback|review)\b.*$"
-    r"|^(?:something|a few words|a few lines|a line|a couple of lines)\b.*$", re.I)
-_WRITE_VERB = re.compile(r"^(?:write|compose|draft|prepare|create)\s+(?:a |an |some |my |your )?", re.I)
-_PHONE = r"\+?\d[\d -]{6,16}\d"
-
-
-def needs_writing(body: str) -> bool:
-    """Whether a message body describes content Friday must write, rather than the words to send."""
-    return bool(_TO_WRITE.match(body.strip().strip('"“” ')))
-
-
 def message_intent(text: str) -> Optional[Call]:
-    """A request to write to someone on WhatsApp.
-
-    The call's message is the text itself, or with compose=True a description of
-    what Friday should write first ("your introduction").
-    """
+    """A request to write to someone on WhatsApp, as a draft for the user to send."""
     t = " ".join(text.split()).rstrip(" ?")
     if re.search(r"\b(?:e-?mail|mail)\b", t, re.I):
         return None
+    # "Open WhatsApp, search Asha and send hello" and "open Asha's chat and type hi" mean "send hello to Asha".
+    t = re.sub(r"\b(?:search(?: for)?|find) (?P<who>[\w'-]+(?: [\w'-]+)??),? (?:and |then )+(?:send|type) (?P<what>.+)$",
+               r"send \g<what> to \g<who>", t, flags=re.I) if re.search(r"\bwhats ?app\b", t, re.I) else t
+    t = re.sub(r"\bopen (?P<who>[\w-]+(?: [\w-]+)??)(?:'s)? chat(?P<app> (?:on|in) whats ?app)?,? (?:and |then )+"
+               r"(?:send|type) (?P<what>.+)$", r"send \g<what> to \g<who> on WhatsApp", t, flags=re.I)
+    t = re.sub(r"\bsend (?:a |an )?(hi|hello|hey) (?:message|msg|text) to\b", r"send \1 to", t, flags=re.I)
     named = bool(re.search(r"\bwhats ?app\b", t, re.I))
-    if named and _WRITE_VERB.match(t):
-        # "Write a thank-you note to Sathish on WhatsApp": always content to compose.
-        found = re.match(rf"^(?:write|compose|draft|prepare|create)\s+(?P<body>.+?)\s+(?:to|for)\s+"
-                         rf"(?P<name>{_PHONE}|[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){{0,2}}?)"
-                         rf"(?:\s+(?:on|in|via|through|using) whats ?app)\b(?P<more>.*)$", t, re.I)
-        if found and found.group("name").lower().split()[0] not in _NOT_NAMES:
-            who = found.group("name").strip()
-            body = (found.group("body") + found.group("more")).strip(" ,.")
-            return _call("whatsapp_message", contact=who[0].upper() + who[1:], message=body, compose=True)
     if named:
         # Anything before "WhatsApp" is usually a false start ("change this, open WhatsApp...").
         # "a WhatsApp message to ..." names the kind of message, not where the command starts.
@@ -431,11 +436,12 @@ def message_intent(text: str) -> Optional[Call]:
             rest = match.group(1)
             t = rest if re.match(r"(?:send|message|text)\b", rest, re.I) else f"message {rest}"
         t = t.replace(" on-wa", "").strip()
-    name = rf"(?P<name>{_PHONE}|[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){{0,2}}?)"
+    name = r"(?P<name>[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){0,2}?)"
     verb = r"(?:send (?:a |an )?(?:whats ?app )?(?:message|msg|text) to|message|text)"
     patterns = [rf"^{verb} {name}\s*,?\s*{_SAYING}\s*(?P<body>.+)$",
                 # A bare greeting is unambiguous even without naming the app.
-                rf"^send {name} (?P<body>hi|hello|hey|high|good (?:morning|evening|night))[.!]?$"]
+                rf"^send {name} (?P<body>hi|hello|hey|high|good (?:morning|evening|night))[.!]?$",
+                rf"^send (?P<body>hi|hello|hey|good (?:morning|evening|night)) to {name}[.!]?$"]
     if named:
         patterns += [
             rf"^send {name}\s*,?\s*{_SAYING}\s*(?P<body>.+)$",
@@ -444,7 +450,7 @@ def message_intent(text: str) -> Optional[Call]:
             rf"^let {name} know(?: that)? (?P<body>.+)$",
             rf"^ping {name}\s*,?\s*{_SAYING}\s*(?P<body>.+)$",
             rf"^(?:send(?: (?:a |an )?(?:message|msg|text) to)?|message|text) "
-            rf"(?P<name>{_PHONE}|[^\W\d_][\w'-]*),? (?P<body>.+)$",
+            r"(?P<name>[^\W\d_][\w'-]*),? (?P<body>.+)$",
         ]
     for pattern in patterns:
         found = re.match(pattern, t, re.I)
@@ -453,193 +459,126 @@ def message_intent(text: str) -> Optional[Call]:
         who, body = found.group("name").strip(), found.group("body").strip().strip('"“” ')
         if who.lower().split()[0] in _NOT_NAMES or not body:
             continue
-        # Only the loose forms can carry a description; "saying ..." is always the words.
-        literal = re.search(rf"{_SAYING}|^tell |^let |^ping ", found.group(0), re.I) is not None
-        if not literal and needs_writing(body):
-            return _call("whatsapp_message", contact=who[0].upper() + who[1:], message=body, compose=True)
         body = _HOMOPHONES.get(body.lower().rstrip(".!"), body[0].upper() + body[1:])
         return _call("whatsapp_message", contact=who[0].upper() + who[1:], message=body)
     return None
 
 
-# --- Contacts and memory ------------------------------------------------------
-
-_WHO = r"(?P<name>[^\W\d_][\w-]*(?: [^\W\d_][\w-]*)?)"
-_NUMBER = r"(?P<number>(?:\+|plus )?[\d(][\d\s()-]{6,18}\d|(?:(?:plus|double|triple|zero|oh|one|two|three|four|five|six|seven|eight|nine|\d+)[\s,-]*){8,20})"
-_POSSESSIVE = r"(?:'s|’s|s')?"
+_WHO = r"(?P<name>my [a-z]+(?: [a-z]+){0,3}?|[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){0,2}?)"
+_ABOUT_WORDS = r"(?P<how>asking|about|telling|inviting|reminding|thanking|wishing|congratulating|checking)"
 
 
-def contact_intent(text: str) -> Optional[Call]:
-    """Saving, finding and removing a contact's number."""
-    t = " ".join(text.split()).rstrip(".!? ")
-    for pattern in (
-        rf"^(?:save|store|add|remember|note(?: down)?)(?: the)? {_WHO}{_POSSESSIVE} (?:phone |mobile |whatsapp )?number"
-        rf"(?: (?:as|is|to be|=))?:? {_NUMBER}$",
-        rf"^(?:save|store|add|remember) {_NUMBER} as {_WHO}(?:'s number)?$",
-        rf"^(?:save|store|add) {_WHO}(?: to (?:my )?contacts)?(?: with| at)?(?: (?:the|phone|mobile))? number {_NUMBER}$",
-        rf"^{_WHO}{_POSSESSIVE} (?:phone |mobile |whatsapp )?number is {_NUMBER}$",
-    ):
-        found = re.match(pattern, t, re.I)
-        if found and found.group("name").lower().split()[0] not in _NOT_NAMES | {"your", "the", "his", "her"}:
-            original = re.search(re.escape(found.group("name")), text, re.I)
-            name = original.group(0) if original else found.group("name")
-            return _call("save_contact", name=name[0].upper() + name[1:], number=found.group("number"))
-    found = re.match(rf"^(?:delete|remove|forget) {_WHO}{_POSSESSIVE} (?:phone |mobile |whatsapp )?number"
-                     rf"(?: from (?:my )?contacts)?$", t, re.I)
-    if found:
-        return _call("forget_contact", name=found.group("name").title())
-    found = re.match(rf"^(?:what(?:'s| is)|tell me|give me|find|search(?: for)?|look up|show(?: me)?|get(?: me)?) "
-                     rf"{_WHO}(?:'s|’s|s') (?:phone |mobile |whatsapp |contact )?(?:number|contact)$", t, re.I)
-    if found and found.group("name").lower() not in ("my", "your", "the", "a"):
-        return _call("find_contact", name=found.group("name").title())
-    return None
+def send_intent(text: str) -> Optional[Call]:
+    """WhatsApp messages FRIDAY writes herself: her introduction, or one written from a brief.
 
-
-_RECALL_ALL = re.compile(
-    r"^(?:what|tell me what|tell me everything|list what|show me what|show what)(?: (?:do|did|have) you| you)? "
-    r"(?:remember|know|saved|stored|kept|recall)(?: so far)?(?: about me| of me| about us)?"
-    r"|^(?:what(?:'s| is) in your memory|list (?:your|my) memories|show (?:me )?(?:your|my) memor(?:y|ies)|"
-    r"what have you (?:remembered|saved|learned|learnt)(?: about me)?)$", re.I)
-
-
-def memory_intent(text: str) -> Optional[Call]:
-    """Asking what Friday remembers, telling her to remember, change or forget something."""
-    t = " ".join(text.split()).rstrip(".!? ")
-    if _RECALL_ALL.fullmatch(t):
-        return _call("recall")
-    found = re.match(r"^(?:what|tell me what|anything)(?: (?:do|did) you)? (?:remember|recall|have saved|know)"
-                     r"(?: about| regarding| of) (?P<topic>.+)$", t, re.I)
-    if found:
-        topic = found.group("topic")
-        # "What do you know about Elon Musk" is a question about the world, not memory.
-        if re.search(r"\b(?:remember|recall|saved)\b", t, re.I) or re.match(r"(?:my|me|our)\b", topic, re.I):
-            return _call("recall", topic=topic)
-    if re.fullmatch(r"(?:please )?(?:forget|erase|delete|clear|wipe) (?:everything|all(?: of)? (?:it|that)|"
-                    r"all (?:your|my) memor(?:y|ies)|(?:your|my) (?:whole |entire )?memory|everything you know(?: about me)?)",
-                    t, re.I):
-        return _call("forget_all")
-    found = re.match(r"^(?:please )?(?:forget|stop remembering|delete the memory|erase the memory)"
-                     r"(?: (?:that|about|the fact that))? (?P<what>.{2,100})$", t, re.I)
-    if found and not re.search(r"\bnumber\b", t, re.I):
-        # "Forget it" or "forget the last message" names no fact; the brain then asks which.
-        return _call("forget", keyword=found.group("what").strip())
-    found = re.match(r"^(?:change|update|correct)(?: (?:that|it))? (?P<old>my [\w' ]{2,40}?) (?:to|is now|to be) "
-                     r"(?P<new>.{1,120})$", t, re.I)
-    if found:
-        subject = re.search(re.escape(found.group("old")), text, re.I).group(0)
-        value = re.search(re.escape(found.group("new")), text, re.I).group(0)
-        return _call("remember", fact=f"{subject[0].upper() + subject[1:]} is {value}")
-    found = re.match(r"^(?:please )?(?:remember|keep in mind|don'?t forget)(?: that)?[,:]? (?P<fact>.{3,190})$", t, re.I)
-    from storage.memory import keywords as _keywords
-    if found and not re.match(r"(?:to|me to|when|how|the time|what|where|this|that|it)\b", found.group("fact"), re.I) \
-            and _keywords(found.group("fact")) - {"thing", "stuff"}:
-        fact = re.search(re.escape(found.group("fact")), text, re.I).group(0)
-        return _call("remember", fact=fact[0].upper() + fact[1:])
-    return None
-
-
-# Things said in passing that are worth keeping: "my sister's name is Priya".
-_CASUAL_FACT = re.compile(
-    r"^(?:by the way,? |fyi,? |just so you know,? )?(?:"
-    r"my (?:[a-z']+ ){0,3}?(?P<who>name|birthday|anniversary|wife|husband|sister|brother|mother|mom|mum|father|dad|"
-    r"son|daughter|friend|best friend|boss|manager|partner|girlfriend|boyfriend|favou?rite [a-z]+|email|address|"
-    r"office|company|college|school|team|car|dog|cat|pet)(?P<attr>'s [a-z]+)? (?:is|are) (?P<value>[^?]{2,80})"
-    r"|i (?:live|stay|work|study) (?:in|at|for) [^?]{2,60}"
-    r"|i(?:'m| am) (?:from|allergic to|vegetarian|vegan|a [a-z]+ (?:engineer|developer|student|doctor|designer|"
-    r"teacher|manager))[^?]{0,60}"
-    r"|i (?:prefer|love|hate|don'?t eat|can'?t eat) [^?,;]{2,60}"
-    r"|i was born (?:in|on) [^?]{2,40})$", re.I)
-_NOT_CASUAL = re.compile(r"\b(?:think|maybe|might|probably|guess|if|whether|tomorrow|today|tonight|right now|"
-                         r"this|that|it|these|those|feel|tired|hungry|bored|busy|going to|gonna|coming|sick|"
-                         r"annoying|late|away|here|there)\b|\?", re.I)
-# Things that are a person or pet: what follows "is" must be their name ("my sister is Priya"),
-# not a passing state ("my sister is a doctor", "my dog is sick").
-_NAMED_ONES = set("wife husband sister brother mother mom mum father dad son daughter friend best friend boss "
-                  "manager partner girlfriend boyfriend dog cat pet".split())
-
-
-def casual_fact(text: str) -> Optional[str]:
-    """A lasting fact the user stated in passing, worded as said, or None."""
-    t = " ".join(text.split()).rstrip(".! ")
-    found = _CASUAL_FACT.fullmatch(t)
-    if not found or _NOT_CASUAL.search(t):
-        return None
-    if found.group("who") and found.group("who").lower() in _NAMED_ONES and not found.group("attr") \
-            and not re.fullmatch(r"(?:called |named )?[A-Z][\w'-]+(?: [A-Z][\w'-]+)?", found.group("value")):
-        return None
-    t = re.sub(r"^(?:by the way,? |fyi,? |just so you know,? )", "", t, flags=re.I)
-    return t[0].upper() + t[1:]
-
-
-# An opinion said before a command: "I hate this song, skip it".
-_OPINION = re.compile(r"^i (?:really )?(?:hate|love|like|prefer|don'?t like|can'?t stand) (?:this |that |the )?"
-                      r"(?P<thing>[a-z ]{2,30}?)\s*[,.;!]+\s*(?P<command>.+)$", re.I)
-
-
-def drop_opinion(text: str) -> str:
-    """The command after an opinion, with "it" standing for the thing named:
-    "I prefer dark mode, turn it on" -> "turn on dark mode"."""
-    found = _OPINION.match(" ".join(text.split()))
-    if not found:
-        return text
-    thing, command = found.group("thing").strip(), found.group("command").strip().rstrip(".!")
-    turn = re.fullmatch(r"(turn|switch) (?:it|that) (on|off|up|down)", command, re.I)
-    if turn and turn.group(2).lower() in ("on", "off") and thing.lower() not in ("song", "music", "track"):
-        return f"turn {turn.group(2).lower()} {thing}"
-    if thing.lower() in ("song", "music", "track", "tune") and re.fullmatch(r"skip (?:it|this|that)", command, re.I):
-        return "skip the song"
-    return command
-
-
-# --- What is being searched for ----------------------------------------------------
-
-_SEARCH_OPEN = re.compile(r"^(?:search(?: for)?|find(?: me)?|look up|look for|locate|lookup|check)\s+(?P<what>.+)$", re.I)
-_FILE_CUE = re.compile(r"\.\w{2,4}\b|\b(?:file|files|document|doc|pdf|spreadsheet|excel|presentation|slides|ppt|"
-                       r"resume|cv|folder|screenshot|invoice|receipt|notes? file)\b", re.I)
-
-
-def search_target(text: str, contacts: List[str], apps: Optional[List[str]] = None) -> Optional[Dict[str, str]]:
-    """What a "search/find X" request is really after: contact, file, app, question or topic.
-
-    Returns {"kind": ..., "subject": ...} or None when the request is not a search.
+    "Send your introduction to Asha on WhatsApp" -> whatsapp_intro.
+    "Send Asha a WhatsApp message asking about the meeting" -> whatsapp_write.
     """
-    t = " ".join(text.split()).rstrip(".!? ")
-    found = _SEARCH_OPEN.match(t)
-    if not found:
+    t = " ".join(text.split()).rstrip(" .!?")
+    t = re.sub(r"\s+(?:on|in|via|through|using|over) whats ?app\b", "", t, flags=re.I)
+    if re.search(r"\b(?:e-?mail|mail)\b", t, re.I):
         return None
-    what = re.sub(r"^(?:the|a|an|for)\s+", "", found.group("what"), flags=re.I)
-    what = re.sub(r"\s+(?:on (?:the )?(?:web|internet|google|online)|online)$", "", what, flags=re.I)
-    web = bool(re.search(r"\b(?:on (?:the )?(?:web|internet|google)|online)$", found.group("what"), re.I))
-    bare = re.sub(r"(?:'s|’s)? (?:phone |mobile |whatsapp )?(?:number|contact)$", "", what, flags=re.I)
-    if not web and contacts and (bare != what or len(bare.split()) <= 2):
-        lowered = {c.lower(): c for c in contacts}
-        if bare.lower() in lowered or (bare != what and bare.lower().split()[0] in {k.split()[0] for k in lowered}):
-            return {"kind": "contact", "subject": lowered.get(bare.lower(), bare.title())}
-    if not web and (_FILE_CUE.search(what) or re.search(r"\b(?:on|in) (?:my )?(?:mac|computer|laptop|desktop|"
-                                                         r"documents|downloads)\b", what, re.I)):
-        return {"kind": "file", "subject": what}
-    if not web and apps is not None and re.match(r"(?:the )?(?:app|application) ", what, re.I):
-        app = match_app(re.sub(r"^(?:the )?(?:app|application) ", "", what, flags=re.I), apps)
-        if app:
-            return {"kind": "app", "subject": app}
-    if _QUESTION_WORD.match(what) or re.match(r"(?:is|are|does|do|can|did|will|why)\b", what, re.I):
-        return {"kind": "question", "subject": what}
-    return {"kind": "topic", "subject": what}
+    found = (re.fullmatch(rf"(?:send|share|give) (?:your|an|a|the) (?:short |quick )?(?:self[- ])?introduction "
+                          rf"to {_WHO}", t, re.I)
+             or re.fullmatch(rf"introduce yourself to {_WHO}(?= on| in|$)", t, re.I))
+    if found and found.group("name").split()[0].lower() not in _NOT_NAMES - {"my"}:
+        return _call("whatsapp_intro", contact=_capitalised(found.group("name")))
+    kind = r"(?:a |an )?(?:whats ?app )?(?:message|msg|text|note)"
+    found = (re.fullmatch(rf"(?:send|drop) {_WHO} {kind} {_ABOUT_WORDS}\b(?P<rest>.*)", t, re.I)
+             or re.fullmatch(rf"(?:send|drop) {kind} to {_WHO} {_ABOUT_WORDS}\b(?P<rest>.*)", t, re.I)
+             or re.fullmatch(rf"(?:message|text|whats ?app) {_WHO} {_ABOUT_WORDS}\b(?P<rest>.*)", t, re.I))
+    if found and found.group("name").split()[0].lower() not in _NOT_NAMES - {"my"} and found.group("rest").strip():
+        return _call("whatsapp_write", contact=_capitalised(found.group("name")),
+                     brief=f"{found.group('how').lower()}{found.group('rest')}".strip())
+    return None
+
+
+_THEM = r"(?:him|her|them)"
+# "Then him on WhatsApp", "send it to her": the request made before, aimed by pronoun.
+_AGAIN_TO_THEM = re.compile(rf"(?:(?:then|and|now|so)[\s,]+)*(?:send(?: it| that| the same)?(?: to)? )?"
+                            rf"(?:to )?{_THEM}(?: (?:on|in|via) whats ?app)?", re.I)
+# "I already told you": the request was understood by the user to have been made.
+_ALREADY_SAID = re.compile(r"(?:(?:but|no|friday)[\s,]+)*i (?:have )?(?:already|just) (?:said|told|mentioned)"
+                           r"(?: you| it| that| this| to you)*(?: earlier| before)?", re.I)
+
+
+_MISSED = re.compile(r"\b(?:try (?:it |that )?again|retry|do (?:it|that) again|(?:don'?t|do not|can'?t|cannot) see|"
+                     r"(?:not|nothing) (?:there|sent|typed|written)|(?:didn'?t|did not|haven'?t) (?:send|sent|type|write))\b", re.I)
+
+
+def missed_message(text: str, failed: Call) -> bool:
+    """Whether this is about a message that just failed to be typed: a retry or a complaint."""
+    first = str(failed["args"].get("contact", "")).split()[:1]
+    named = bool(first) and re.search(rf"\b{re.escape(first[0])}\b", text, re.I)
+    return bool(_MISSED.search(text) or (named and re.search(r"\bsen[dt]\b", text, re.I)))
+
+
+def message_follow_up(text: str, said_before: List[str]) -> Optional[Call]:
+    """A message request completed from what the user said a moment ago.
+
+    Only fills in who or what; the message is still typed, read back and
+    approved as usual.
+    """
+    t = " ".join(text.split()).strip(" .!?")
+    pronoun = re.search(rf"\b{_THEM}\b", t, re.I)
+    again = bool(_ALREADY_SAID.fullmatch(t) or (_AGAIN_TO_THEM.fullmatch(t) and pronoun))
+    if not (again or pronoun):
+        return None
+    for earlier in reversed(said_before[-6:]):
+        cleaned = clean_request(earlier)
+        call = send_intent(cleaned) or message_intent(cleaned)
+        if not call:
+            continue
+        if again:
+            return call
+        # "Send your introduction to him": a new request about the same person.
+        named = re.sub(rf"\b{_THEM}\b", call["args"]["contact"], t, count=1, flags=re.I)
+        return send_intent(named) or message_intent(named)
+    return None
+
+
+def _capitalised(name: str) -> str:
+    name = name.strip()
+    return name if name.lower().startswith("my ") else name[0].upper() + name[1:]
+
+
+_SCHEDULE_WORD = r"(?:meetings?|appointments?|calendar|schedule|agenda)"
+# Questions about the user's own diary. They are answered on this Mac, never searched for.
+_MY_SCHEDULE = re.compile(
+    r"^(?=(?:please )?(?:what|which|do|does|is|are|any|tell|show|check|read|list|give)\b).*?"
+    rf"(?:\bmy\b[\w' ]*?\b{_SCHEDULE_WORD}\b"
+    rf"|\b{_SCHEDULE_WORD}\b.*?\b(?:do i have|have i got|i have|for me|on my calendar|(?:being )?scheduled)\b"
+    r"|\b(?:do i have|have i got)\b.*?\b(?:meetings?|appointments?)\b)", re.I)
+
+
+def schedule_intent(text: str) -> Optional[Call]:
+    t = " ".join(text.split()).rstrip(".!? ")
+    if not _MY_SCHEDULE.search(t):
+        return None
+    day = re.search(r"\b(today|tomorrow)\b", t, re.I)
+    return _call("show_schedule", day=day.group(1).lower() if day else "week")
 
 
 def fast_intents(text: str, protocols: List[str], apps: Optional[List[str]] = None) -> Optional[List[Call]]:
     """Tool calls for a request made only of simple commands, otherwise None."""
     # Checked first, so an "and" inside a message or a file's text does not split it.
+    if written := send_intent(text):
+        return [written]
     if message := message_intent(text):
         return [message]
-    if personal := contact_intent(text) or memory_intent(text):
-        return [personal]
-    if found := file_intent(text):
+    if schedule := schedule_intent(text):
+        return [schedule]
+    # The installed apps are only read if the wording asks to find and open something.
+    if found := file_intent(text, match_app=lambda name: match_app(name, apps)):
         return [found]
     if compose_request(text):
         return None
     apps = installed_apps() if apps is None else apps
     matcher = lambda name: match_app(name, apps)  # noqa: E731
+    # "Find Asha in my contacts", "search for the Figma app", "look up the GitHub website".
+    # Weather and news keep their own routes, though Weather and News are also apps.
+    if not (_WEATHER.search(text) or _NEWS.search(text)) and (found := search_intent(text, matcher, website_for)):
+        return [found]
     if operate_request(text, matcher):
         return None
     # Words to be typed are taken whole, "and" included.
@@ -670,7 +609,7 @@ def fast_intents(text: str, protocols: List[str], apps: Optional[List[str]] = No
 
 # --- Routing ----------------------------------------------------------------
 
-# Asking Friday to do something on the Mac, or about what she knows of the user.
+# Asking him to do something on the Mac, or about what he knows of the user.
 _ACTION = re.compile(
     r"^(?:send|message|text|open|launch|start|quit|close|set|turn|remind|remember|forget|cancel|"
     r"make (?:a |me a )?note|take a note|note|type|write down|play|pause|resume|stop|run|lock|switch|mute|"
@@ -697,7 +636,8 @@ _SOCIAL = re.compile(
 _QUESTION_WORD = re.compile(r"\b(?:what|who|when|where|which|how)\b", re.I)
 _THINKING = re.compile(r"^(?:why|explain|how (?:do|can|should|would) (?:i|we|you))\b", re.I)
 _CHECKING = re.compile(r"\bis (?:that|this|it) (?:true|real|correct)\b", re.I)
-_SEARCH_VERB = re.compile(r"^(?:search|look up|google|find out|browse)\b", re.I)
+_SEARCH_VERB = re.compile(r"^(?:search|look up|google|find out|browse|look for|find (?:me )?(?:some |more )?"
+                          r"(?:information|info|details|facts|answers?)\b)\b", re.I)
 # Asking to be told about someone or something in the world.
 _ABOUT = re.compile(
     r"^(?:(?:please )?(?:tell|give|show|update) me (?:(?:something|anything|everything|more|a bit|a little) )?(?:about|on)\b|"
@@ -930,8 +870,7 @@ def weather_request(text: str) -> tuple[Optional[str], bool]:
 def breakdown(text: str, protocols: List[str], apps: Optional[List[str]] = None) -> Optional[List[Task]]:
     """Split a multi-part request without the model, if every part is clear."""
     apps = installed_apps() if apps is None else apps
-    if message_intent(text) or contact_intent(text) or memory_intent(text) or file_intent(text) \
-            or compose_request(text):
+    if send_intent(text) or message_intent(text) or file_intent(text) or compose_request(text):
         return None
     if operate_request(text, lambda name: match_app(name, apps)):
         return None
@@ -1058,37 +997,3 @@ def parse_plan(data: Any, original: str) -> List[Task]:
                 continue
         grounded.append(task)
     return grounded or [Task("chat", original)]
-
-
-def asks_about_user(text: str) -> bool:
-    """A question about the user themselves: "what is my sister's name?", "where do I work?"."""
-    t = plain_question(text.strip())
-    return bool(re.match(r"(?:what|who|when|where|which|how|do|did|does|is|are|was|tell me|remind me)\b", t, re.I)
-                and re.search(r"\b(?:my|me|i|mine)\b", t, re.I))
-
-
-def file_search_call(subject: str) -> Call:
-    """search_files for "the budget pdf on my mac": name words and the kind of file."""
-    from agent.file_intents import _KINDS
-    words = file_words(subject).split()
-    kind = next((_KINDS[w.lower()] for w in words if w.lower() in _KINDS), "")
-    query = " ".join(w for w in words if w.lower() not in _KINDS)
-    return _call("search_files", query=query, kind=kind) if kind else _call("search_files", query=query or subject)
-
-
-def file_words(subject: str) -> str:
-    """The words of a file's name from "the budget pdf on my mac"."""
-    words = re.sub(r"\b(?:on|in) (?:my |the )?(?:mac|computer|laptop|desktop|documents|downloads)\b|"
-                   r"\b(?:my|the|a|an|file|files|document|named|called)\b", " ", subject, flags=re.I)
-    return " ".join(words.split()) or subject
-
-
-_ABOUT_CHAT = re.compile(
-    r"\b(?:did (?:i|we)|have (?:i|we)|we (?:talked|discussed|said|decided|planned|agreed)|"
-    r"i (?:said|told you|mentioned|asked)|you (?:said|told me|mentioned|suggested)|"
-    r"(?:we|i|you) (?:\w+ )?(?:earlier|before)|last time we)\b", re.I)
-
-
-def asks_about_chat(text: str) -> bool:
-    """A question about something said earlier in the conversation."""
-    return bool(_ABOUT_CHAT.search(text))
