@@ -1,215 +1,158 @@
 # FRIDAY
 
-AI-powered desktop assistant built with **Tauri (Rust)** + **Python backend** + **web frontend**.
+A local-first macOS voice assistant that reads your calendar and reminders, reports on your Mac, and asks before it does anything consequential.
 
-> FRIDAY — version 3.14.0
+FRIDAY is built on the [JARVIS](https://github.com/saivenkat280506/JARVIS) codebase by the same author. The core (routing, agent, voice, approvals, screen control) is shared; an earlier, separate FRIDAY prototype remains in the git history.
 
-## Features
+## What differs from JARVIS
 
-- Voice input and text-to-speech output
-- Sci-fi style operational workspace interface
-- System telemetry and status monitoring
-- Chat panel for conversational AI interactions
-- Desktop notifications and scheduling
-- Cross-platform Tauri desktop app (macOS, Windows, Linux)
+| Area | FRIDAY |
+|---|---|
+| Persona | Plain-spoken assistant with a light Irish turn of phrase; addresses you as `boss` by default |
+| Calendar | Reads Calendar app events alongside pending reminders |
+| Mac readings | Spoken status report, daily briefing and an honest CPU heat answer |
+| Slow lookups | Says it is checking while a search runs |
+| Audio | Soft limiter on synthesised speech |
+| Interface | Orange theme layered over the shared layout |
 
-## Tech Stack
+## Engineering decisions
 
-| Layer | Technology |
-|-------|------------|
-| Desktop shell | [Tauri](https://tauri.app/) (Rust) |
-| Backend | Python |
-| Frontend | HTML / CSS / JavaScript |
-| Styling | Custom sci-fi UI with Barlow, IBM Plex Mono, Michroma fonts |
+**1. Calendar access is read-only and injection-safe.** [`backend/tools/schedule.py`](backend/tools/schedule.py) queries Calendar through a fixed JavaScript for Automation script. The date window is passed as arguments, never pasted into the script, and questions about your own diary are not sent to web search.
 
-## Project Structure
+**2. Facts about the Mac come from the Mac.** Status, briefing and temperature requests are routed by rule in [`backend/agent/router.py`](backend/agent/router.py), so a small model cannot invent readings. macOS only exposes CPU temperature to administrators, so [`backend/tools/system.py`](backend/tools/system.py) says so and reports throttling and load instead.
 
+**3. A name that is also a weekday.** "Friday, open Notes" addresses the assistant; "what's on Friday" does not. [`backend/agent/router.py`](backend/agent/router.py) uses surrounding words to tell them apart and tolerates common mishearings, covered by [`backend/tests/test_friday_name.py`](backend/tests/test_friday_name.py).
+
+**4. Loud speech is eased, not clipped.** [`backend/voice/tts.py`](backend/voice/tts.py) applies a sample-wise `tanh` knee to peaks, so streamed chunks join without a jump in volume.
+
+**5. Actions need approval and are not silently replayed.** Approvals are single-use and bound to exact arguments ([`backend/security/approval.py`](backend/security/approval.py)). A ledger ([`backend/storage/action_ledger.py`](backend/storage/action_ledger.py)) marks interrupted actions as unknown or cancelled instead of running them again.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Mic["Voice in the Tauri window"] --> STT["faster-whisper"]
+    STT --> Router["Rule router"]
+    Text["Typed text"] --> Router
+    Router -->|simple commands| Tools
+    Router -->|own diary and Mac readings| Local["Calendar, reminders, system status"]
+    Router -->|search| Web["Web search, summarised without tools"]
+    Router -->|news, weather| Feeds["Headlines and forecast, no model call"]
+    Router -->|conversation| LLM["Ollama: qwen3.5:4b"]
+    Router -->|other actions| Agent["LangGraph agent"]
+    Agent --> LLM
+    Agent --> Gate["Approval and action ledger"]
+    Gate --> Tools["Files, apps, browser, Swift helper"]
+    Local --> TTS["Pocket TTS with soft limiter"]
+    Web --> TTS
+    Feeds --> TTS
+    LLM --> TTS
+    Tools --> TTS
 ```
-FRIDAY/
-├── main.py                  # CLI entrypoint
-├── backend/                 # Python backend (voice, TTS, STT, automation)
-├── frontend/                # Web frontend (HTML/CSS/JS UI)
-├── src-tauri/               # Tauri Rust core
-└── scripts/                 # Helper scripts
-```
 
-## Getting Started
+## Tech stack
 
-### Prerequisites
+| Layer | Technology | Role |
+|---|---|---|
+| Desktop shell | Tauri 2, Rust | Window, single-instance lock, supervising the backend and Ollama |
+| Interface | HTML, CSS, JavaScript (no framework), Web Audio | Voice screen, console, voice activity detection |
+| Local API | FastAPI, Uvicorn on `127.0.0.1:8765` | Streaming bridge between the UI and Python |
+| Agent | LangGraph with SQLite checkpoints | Tool-using workflow |
+| Language and vision model | Ollama, `qwen3.5:4b`, httpx | Chat, planning, screen and camera questions |
+| Speech to text | faster-whisper with Silero VAD, PyAV | Live captions and final transcripts |
+| Text to speech | Pocket TTS, NumPy | Streamed voice from a reference sample |
+| Mac control | Swift (AppKit, Accessibility APIs, Vision), AppleScript, JavaScript for Automation | Screen control, overlay, Calendar |
+| Browser control | Chrome DevTools Protocol, websockets | Observing and acting on pages |
+| Storage and config | SQLite, pydantic, pydantic-settings | Memory, reminders, tasks, approvals |
+| Tests | pytest, Node test runner | Backend and voice detection |
 
-- [Rust](https://rustup.rs/) and Cargo
-- [Node.js](https://nodejs.org/)
-- Python 3.12+
-- [Ollama](https://ollama.com/download)
+## Quickstart
 
-### Development
+Requires macOS, Python 3.12, [Rust](https://rustup.rs/) 1.90 or newer, Xcode Command Line Tools and [Ollama](https://ollama.com/download).
 
 ```bash
-# Create the Python environment and install local voice/backend dependencies
-python3 -m venv .venv
+git clone https://github.com/saivenkat280506/Friday.git
+cd Friday
+
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements.txt
 
-# Qwen 3.5 4B is the default. FRIDAY starts Ollama on launch and pulls this model
-# automatically if it is not already installed.
+cargo install tauri-cli --version "^2" --locked
 ollama pull qwen3.5:4b
-
-# Run the Tauri dev server
+cp backend/.env.example backend/.env   # optional
 cargo tauri dev
 ```
 
-FRIDAY uses Ollama's local API at `http://127.0.0.1:11434`, loads `qwen3.5:4b` on
-startup, and disables Qwen's thinking mode for chat turns. If Ollama is installed
-outside the usual macOS locations, set `OLLAMA_BIN` to its executable path. Startup
-logs are written under `~/Library/Application Support/FRIDAY/logs/`.
+The first run downloads the Whisper and Pocket TTS models. Pocket TTS voice cloning uses gated weights: if speech fails to start, accept the terms for [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts) and run `hf auth login`.
 
-Voice input records in the desktop WebView and sends audio to local faster-whisper
-(`base.en`). Voice responses use local Pocket TTS and the bundled FRIDAY voice sample.
-The first use may download the Whisper and Pocket TTS model files; microphone access
-must be allowed for FRIDAY in macOS Privacy & Security settings.
+macOS asks for permissions as features need them: Microphone, Accessibility, Screen Recording, Camera, Contacts, and Automation (required to read Calendar).
 
-### Talking to FRIDAY
+To build and open the app bundle in one step, run `bash scripts/friday-launcher.sh`.
 
-- **Voice screen** opens at launch: a live orb, captions and source links. Close it
-  with Esc to reach the console. It listens (LISTENING), stands by after 10 quiet
-  seconds (HEARING) and wakes as soon as you speak.
-- **Interrupt** by talking over him, saying "stop", pressing Space or the button.
-  He pauses when he hears you, carries on if it was only his own voice, and
-  otherwise stops and listens. "Stop, what's the weather?" works in one breath.
-- **Change the subject freely.** An unrelated question is answered without the
-  earlier conversation. Wording such as "how old is he?", "say that more simply"
-  or "back to what we were discussing" brings it back, and after an interruption
-  he only assumes you heard what was actually spoken.
-- **"Continue"** resumes the reply you cut off, even after another question.
-  Turn VOICE INTERRUPT off if he keeps pausing on loud speakers.
-- Any speech counts as a command in **OPEN MIC**; choose **NAME REQUIRED** in a
-  noisy room (automatic while music plays). Cmd+J turns the microphone off.
-- **Live answers:** "Who won the match?", "Latest news about space", "Weather in
-  Delhi". Chain steps: "Open Calculator and tell me the weather in Delhi".
-- **Computer control:** open, quit and list apps and common websites, volume, music,
-  dark mode, Notes, typing into an app (never presses Return), locking the screen.
-  macOS asks for Automation or Accessibility permission the first time.
-- **Files:** "Find my resume", "Search for PDF files in my downloads", "Show me my
-  recent files", "What's on my desktop", then "open the first one" or "show it in
-  Finder". "Create a file called shopping list with milk and eggs", "Make a folder
-  called Semester Six", "Write a leave letter and save it to my documents". New files
-  go only in Desktop, Documents or Downloads, nothing is overwritten or deleted, and
-  anything that could run when opened is only shown in Finder.
-- **Using apps on screen:** "Click the equals button", "Double click Downloads",
-  "Press command N", "Type hello", "Scroll down", "New tab", "What can I click?", or a
-  goal such as "In Calculator, calculate 12 times 4" or "Create a new document in
-  TextEdit". While it works, the screen edges light up, a FRIDAY cursor glides to
-  each button, brackets lock onto it before the click, and a bar at the bottom says
-  what is happening (green when done, amber when it needs your OK, red when it
-  stopped). Your own pointer is borrowed only for a click, or held over the page during a slow
-  scroll, then put
-  back; moving the mouse while FRIDAY's cursor is travelling stops the task. Choose
-  among eight cursor colours, turn the edge light off, or preview the effects with
-  the cursor button in the window's header. It reads each app's own button names (and falls back
-  to reading the window's text), then asks the model to pick the next item from that
-  list, one step at a time, up to ten. Needs **Accessibility** permission: System
-  Settings, Privacy and Security, Accessibility, switch on FRIDAY (he opens it for
-  you the first time; the Screen Recording permission is used for the fallback).
-  Safety limits: he never operates terminals, code editors, password managers,
-  System Settings or AI assistants; never types into password fields or presses
-  Return for you; never presses Send in messaging apps (the one exception is a
-  WhatsApp message he has read back to you and you have approved, below); and asks for "Friday, confirm"
-  before anything that sends, deletes, buys, installs, shares or allows. He only
-  types words you said, never text read off the screen.
-- **Computer mode (one step at a time):** opening a website or using the screen
-  starts it, or say "computer mode". He stays listening and each thing you say acts
-  on the same app, with no model in between: "Open Google", "Type Figma", "Open the
-  Figma website" (or "the first result"), "Scroll slowly till the end", "Open a new
-  tab", "Close Figma", "Search what is the Peltier effect", "Press enter", "Go
-  back". Steps said while he is busy wait their turn; a long scroll gives way to the
-  next step, and "stop" halts everything. Successful steps are shown, not spoken, so
-  he can keep listening. "That's all" ends the mode, as do three quiet minutes. "Select a profile" lists
-  Chrome's choices; "select the Work profile" picks one. "Close it" closes the tab.
-  Outside a search box or the address bar, Return on a web page waits for "Friday,
-  confirm", and on messaging sites it is left to you. See
-  [where it can still fail](docs/FAILURE_POINTS.md).
-- **WhatsApp, sent only after you approve:** "Message Kartik saying I'm on my way",
-  "Tell Kartik on WhatsApp that I am coming", "Send your introduction to Kartik on
-  WhatsApp" (a fixed introduction, no model), or "Send Kartik a WhatsApp message
-  asking about the meeting" (the local model writes it). FRIDAY finds the number,
-  opens that chat by number, empties the message box, types the message, then
-  **reads it back and asks "Shall I send this?"**. "Yes", "send it", "send the
-  message", "go ahead" or "confirm" sends it; "cancel" or "no" drops it and empties
-  the box. Anything else you say, or 90 seconds passing, drops it too. Before
-  pressing Return he checks again that WhatsApp shows the same chat and that the box
-  holds exactly the approved text, and refuses otherwise; afterwards he only says
-  "sent" if the same chat is still open and the box has emptied. By voice, a plain
-  "yes" or "send it" works for this one kind of approval, once the read-back has
-  finished playing (before that, say "Friday, send it"); every other approval still
-  needs "Friday, confirm". Sending needs a contact's exact full name or first name.
-  An unsent draft in that chat is replaced, and he says so. Names are
-  looked up in the Mac's Contacts app (allow it when asked), or in `contacts.json` in
-  the data directory: `{"Kartik": "+91 98765 43210"}`, and "message my project
-  partner" works once you have said "remember that Kartik is my project partner".
-  Requests the tool-using agent handles itself still only draft: you press Return.
-- **Vision:** "What's on my screen?" or "Look at me, what am I holding?" Needs the
-  Screen Recording / Camera permission. Images stay on this Mac.
-- **Names heard wrongly?** Put them one per line in `vocabulary.txt` in the data
-  directory. Finished sentences use Whisper `small.en` (downloaded on first use,
-  about 460 MB) and live captions use `base.en`; set `STT_FINAL_MODEL=base.en` to
-  trade accuracy for speed.
+### Configuration
 
-### How a request is handled
+Set these in `backend/.env`:
 
-| Kind | Path | Model use |
+| Variable | Default | Purpose |
 |---|---|---|
-| Simple command | Run directly | None |
-| Weather / headlines | Open-Meteo / Google News | None |
-| Facts that change | Search, read pages, summarise | One call, **no tools** |
-| Conversation | Streamed reply | One call |
-| Other actions | Tool-using agent with approvals | Several calls |
-| Unclear | The model first picks the kind (about half a second) | One short call |
-| Multi-part | Broken into steps first | One extra call |
+| `FRIDAY_TITLE` | `boss` | How FRIDAY addresses you |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Ollama address (loopback only) |
+| `LLM_MODEL`, `VISION_MODEL` | `qwen3.5:4b` | Models to use |
+| `LLM_NUM_CTX`, `DECK_NUM_CTX` | `2048`, `8192` | Context window sizes |
+| `LLM_TEMPERATURE` | `0.3` | Sampling temperature |
+| `STT_FINAL_MODEL`, `STT_MODEL_NAME` | `small.en`, `base.en` | Whisper models for final text and captions |
+| `CDP_HOST`, `CDP_PORT` | `127.0.0.1`, `9222` | Chrome remote debugging endpoint |
 
-Searches, weather and news requests leave your Mac (DuckDuckGo, Bing as backup,
-Wikipedia, Google News, Open-Meteo and the pages read). No account or key is used.
-Speech, the language model and vision stay local. Small models can still mix up
-details, so check the source links for anything that matters.
+Set `OLLAMA_BIN` in your shell if Ollama is installed somewhere unusual.
 
-- "Say that again" repeats the last reply; "tell me a joke" is answered instantly.
-- To check how often requests are understood, run
-  `.venv/bin/python scripts/eval_understanding.py --misses`. To check speech
-  recognition with your own voice, run `.venv/bin/python scripts/voice_check.py`
-  (recordings stay in the data directory).
-- "Remember that ..." / "What do you know about me?" / "What's my exam?" /
-  "Who is Kartik to me?" / "Forget my home city" uses long-term memory. "Note that ..." and "keep in mind that ..." work too, and plain
-  statements such as "My name is ...", "I live in ..." or "Kartik is my friend" are
-  saved without asking. A newer fact
-  on the same subject ("I moved to Pune") replaces the older one, each reply is given
-  only the facts it touches plus who you are, and passwords, one-time codes, card and
-  ID numbers are never stored. Forgetting deletes only when exactly one fact matches.
-- "Find my tax return in documents", "find and open my cover letter", "search for the
-  Notes app", "find Kartik in my contacts" (his number is only read out if you ask
-  for it), "look up the GitHub website", or any other topic, which is searched on the
-  web. In computer mode, "search ..." still searches the browser, except for files
-  and contacts.
-- "Open Spotify", "Set the volume to 30", "Remind me to stretch in 20 minutes"
-  (reminders are announced aloud while the app is open).
-- "Run the workshop protocol". Add your own in `protocols.json` inside the data
-  directory (`~/Library/Application Support/FRIDAY/data/` for the desktop app):
+### Things to say
 
-```json
-{"movie night": [
-  {"action": "set_volume", "args": {"level": 70}},
-  {"action": "open_application", "args": {"name": "TV"}}
-]}
-```
+- "What's on my calendar today?"
+- "Daily briefing" or "system status"
+- "What's the CPU temperature?"
+- "Remind me to stretch in 20 minutes"
+- "Find my resume", then "open the first one"
 
-Permitted actions: `open_application`, `open_website`, `set_volume`, `play_music`,
-`pause_music`, `stop_music`, `lock_screen`. Set `FRIDAY_TITLE` in `backend/.env` to change how
-he addresses you.
-
-### Build
+### Tests
 
 ```bash
-cargo tauri build
+(cd backend && ../.venv/bin/python -m pytest -q)
+node scripts/test_vad.mjs        # needs Node.js
+.venv/bin/python scripts/eval_understanding.py --misses
 ```
 
-## License
+## Project structure
 
-MIT
+```
+backend/
+  agent/       routing, streaming brain, LangGraph runtime, persona
+  voice/       speech to text, text to speech, pipeline
+  tools/       calendar, files, apps, browser, messaging, screen control
+  hands/       Swift helper and overlay
+  security/    approvals
+  storage/     SQLite stores and action ledger
+  scheduler/   reminders
+  tests/       pytest suite
+  bridge.py    FastAPI service
+frontend/      web interface and FRIDAY theme
+src-tauri/     Rust shell
+scripts/       launcher, evaluation, voice checks, icons
+docs/          failure points and gaps
+```
+
+## Limitations
+
+- macOS only. It depends on Apple APIs and command-line tools.
+- Run it from the source checkout. The build does not bundle Python, the dependencies or the models.
+- It uses port 8765, the same as JARVIS, so run only one of them at a time.
+- The local API rejects foreign browser origins but has no password, so any program on the Mac can send it commands.
+- Risky buttons are recognised by English words in their names, and there is no speaker identification.
+- A small local model can get details wrong.
+- Search, news and weather requests leave the Mac, and the UI loads Google Fonts. Speech and model inference stay local.
+
+More detail: [known failure points](docs/FAILURE_POINTS.md) and [gaps and next steps](docs/AGENTIC_GAPS.md).
+
+## License and credits
+
+`src-tauri/Cargo.toml` declares MIT. The repository does not yet include a `LICENSE` file. The persona is modelled on F.R.I.D.A.Y. from the Marvel films; this project is not affiliated with Marvel.
